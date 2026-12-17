@@ -129,24 +129,6 @@ async function controller() {
                 return { promise, async destroy() { if (pdf) pdf.destroyed = true; } };
             }
         },
-        PDFLib: {
-            degrees: angle => ({ angle }),
-            PDFDocument: {
-                async load(bytes) {
-                    const capturedBytes = Array.from(new Uint8Array(bytes.buffer || bytes, bytes.byteOffset || 0, bytes.byteLength));
-                    const spec = documentSpecs.get(byteKey(bytes));
-                    const pages = spec.rotations.map(angle => ({
-                        angle, getRotation() { return { angle: this.angle }; },
-                        setRotation(value) { this.angle = value.angle; }
-                    }));
-                    exportLoads.push({ bytes: capturedBytes, pages });
-                    const gate = exportBlock;
-                    exportBlock = null;
-                    if (gate) await gate.promise;
-                    return { getPages: () => pages, save: async () => new Uint8Array([8, 9]) };
-                }
-            }
-        },
         saveAs(blob, name) { downloads.push({ blob, name }); },
         YYYTools: {
             t(key, params = {}) { return `${language}:${key}:${JSON.stringify(params)}`; },
@@ -158,7 +140,17 @@ async function controller() {
     globalThis.requestAnimationFrame = window.requestAnimationFrame;
     globalThis.cancelAnimationFrame = window.cancelAnimationFrame;
     globalThis.pdfjsLib = window.pdfjsLib;
-    globalThis.PDFLib = window.PDFLib;
+    globalThis.Worker = class {
+        async postMessage({ file, kind, angle }) {
+            const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+            exportLoads.push({ bytes, kind, angle });
+            const gate = exportBlock;
+            exportBlock = null;
+            if (gate) await gate.promise;
+            this.onmessage({ data: { type: 'done', blob: new Blob([new Uint8Array([8, 9])], { type: 'application/pdf' }) } });
+        }
+        terminate() {}
+    };
     globalThis.saveAs = window.saveAs;
     await import(`../pdf-rotate.js?view-test=${++instance}`);
     async function settled() {
@@ -167,10 +159,10 @@ async function controller() {
     return {
         byId, options, renders, commits, downloads, notifications, openedDocuments, exportLoads, settled,
         window,
-        async select({ name = 'preview.pdf', rotations = [0, 90], bytes = [1, 2, 3], error, loadingGate, bytesGate } = {}) {
+        async select({ name = 'preview.pdf', rotations = [0, 90], bytes = [1, 2, 3], size, error, loadingGate, bytesGate } = {}) {
             currentDocument = { name, rotations, error, loadingGate };
             documentSpecs.set(bytes.join(','), currentDocument);
-            const result = byId('file-rotate').emit('change', { target: { files: [{ name, arrayBuffer: () => bytesGate?.promise || Promise.resolve(new Uint8Array(bytes).buffer) }] } });
+            const result = byId('file-rotate').emit('change', { target: { files: [{ name, size, arrayBuffer: () => bytesGate?.promise || Promise.resolve(new Uint8Array(bytes).buffer) }] } });
             await settled();
             return result;
         },
@@ -287,7 +279,7 @@ test('a failed replacement hides the old preview and reports an actionable previ
     assert.equal(env.byId('rotate-next').disabled, true);
 });
 
-test('download rotates every page and captures the selected angle before asynchronous export', async () => {
+test('download sends the original file and captured angle to the rotation worker', async () => {
     const env = await controller();
     await env.select({ rotations: [0, 90, 270], bytes: [10, 20, 30] });
     env.window.setRotate(180);
@@ -300,7 +292,8 @@ test('download rotates every page and captures the selected angle before asynchr
     await exporting;
     await env.settled();
     assert.deepEqual(env.exportLoads[0].bytes, [10, 20, 30]);
-    assert.deepEqual(env.exportLoads[0].pages.map(page => ((page.angle % 360) + 360) % 360), [180, 270, 90]);
+    assert.equal(env.exportLoads[0].kind, 'rotate');
+    assert.equal(env.exportLoads[0].angle, 180);
     assert.equal(env.downloads.length, 1);
     assert.equal(env.downloads[0].blob.type, 'application/pdf');
     assert.equal(env.byId('do-rotate').disabled, false);
@@ -335,4 +328,19 @@ test('portrait and landscape previews fit a narrow stage after resizing', async 
         assert.ok(Math.abs(canvas.width - width * 2) <= 1);
         assert.ok(Math.abs(canvas.height - height * 2) <= 1);
     }
+});
+
+test('large exports release the reader, keep the painted page and reopen only on navigation', async () => {
+    const env = await controller();
+    await env.select({ size: 96 * 1024 * 1024 });
+    const before = env.byId('rotate-preview').paint;
+    await env.byId('do-rotate').emit('click');
+    assert.equal(env.openedDocuments.length, 1);
+    assert.equal(env.openedDocuments[0].destroyed, true);
+    assert.equal(env.byId('rotate-preview').paint, before);
+    assert.equal(env.byId('rotate-next').disabled, false);
+    await env.byId('rotate-next').emit('click');
+    await env.settled();
+    assert.equal(env.openedDocuments.length, 2);
+    assert.equal(env.byId('rotate-preview').paint.number, 2);
 });

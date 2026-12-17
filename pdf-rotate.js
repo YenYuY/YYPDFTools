@@ -1,3 +1,4 @@
+import { openPdf, runPdfJob, pdfError } from './pdf-jobs.js';
 import { calculateFittedCanvasSize } from './canvas-view-core.js';
 
 const byId = id => document.getElementById(id);
@@ -10,11 +11,12 @@ const status = byId('rotate-preview-status');
 const previous = byId('rotate-prev');
 const next = byId('rotate-next');
 
-let sourceBytes = null;
+let sourceFile = null;
 let previewDocument = null;
 let loadingTask = null;
 let renderTask = null;
 let pageNumber = 1;
+let pageCount = 0;
 let angle = 90;
 let fileRevision = 0;
 let renderRevision = 0;
@@ -26,14 +28,14 @@ const t = (key, params = {}) => window.YYYTools.t(key, params);
 const normalizedRotation = value => ((value % 360) + 360) % 360;
 
 function refreshLabels() {
-    const pages = previewDocument?.numPages || 0;
+    const pages = pageCount;
     byId('rotate-page-label').textContent = pages
         ? t('rotate_page_label', { page: pageNumber, total: pages }) : '';
     byId('rotate-angle-label').textContent = t('rotate_angle_label', { angle });
     canvas.setAttribute('aria-label', t('rotate_preview_canvas_label', { page: pageNumber, angle }));
     previous.disabled = !pages || pageNumber <= 1;
     next.disabled = !pages || pageNumber >= pages;
-    button.disabled = !sourceBytes || exporting;
+    button.disabled = !sourceFile || exporting;
     button.textContent = t(exporting ? 'processing' : 'btn_rotate_dl');
     status.textContent = statusKey ? t(statusKey) : '';
 }
@@ -46,7 +48,10 @@ function setStatus(key = '') {
 }
 
 async function renderPreview() {
-    if (!previewDocument) return;
+    if (!previewDocument) {
+        if (sourceFile && pageCount && !loadingTask) await loadPreview(sourceFile, ++fileRevision);
+        return;
+    }
     const revision = ++renderRevision;
     const pdf = previewDocument;
     const selectedPage = pageNumber;
@@ -107,8 +112,9 @@ input.addEventListener('change', async event => {
     const oldLoadingTask = loadingTask;
     loadingTask = null;
     previewDocument = null;
-    sourceBytes = null;
+    sourceFile = null;
     pageNumber = 1;
+    pageCount = 0;
     canvas.width = canvas.height = 0;
     canvas.classList.add('hidden');
     byId('name-rotate').textContent = file.name;
@@ -118,26 +124,33 @@ input.addEventListener('change', async event => {
     // Allow reselecting the same file, even after a failed preview.
     input.value = '';
     if (oldLoadingTask) oldLoadingTask.destroy().catch(() => {});
+    await loadPreview(file, revision);
+});
 
+async function loadPreview(file, revision) {
     try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (revision !== fileRevision) return;
-        sourceBytes = bytes;
+        const task = await openPdf(file);
+        if (revision !== fileRevision) {
+            task.promise.catch(() => {});
+            return task.destroy().catch(() => {});
+        }
+        sourceFile = file;
         refreshLabels();
-        // PDF.js transfers its buffer to a worker; keep independent bytes for export.
-        const task = window.pdfjsLib.getDocument({ data: bytes.slice() });
         loadingTask = task;
         const pdf = await task.promise;
         if (revision !== fileRevision) return;
         if (!pdf.numPages) throw new Error('PDF contains no pages');
         previewDocument = pdf;
+        pageCount = pdf.numPages;
         await renderPreview();
     } catch (error) {
         if (revision !== fileRevision) return;
+        loadingTask?.destroy().catch(() => {});
+        loadingTask = null;
         setStatus('rotate_preview_error');
         refreshLabels();
     }
-});
+}
 
 window.setRotate = value => {
     if (![90, 180, 270].includes(value)) return;
@@ -152,33 +165,37 @@ window.setRotate = value => {
 };
 
 previous.addEventListener('click', () => {
-    if (!previewDocument || pageNumber <= 1) return;
+    if (!pageCount || pageNumber <= 1) return;
     pageNumber -= 1;
     renderPreview();
 });
 
 next.addEventListener('click', () => {
-    if (!previewDocument || pageNumber >= previewDocument.numPages) return;
+    if (pageNumber >= pageCount) return;
     pageNumber += 1;
     renderPreview();
 });
 
 button.addEventListener('click', async () => {
-    if (!sourceBytes || exporting) return;
-    const bytes = sourceBytes.slice();
+    if (!sourceFile || exporting) return;
+    const file = sourceFile;
     const selectedAngle = angle;
     exporting = true;
     refreshLabels();
     try {
-        const { PDFDocument, degrees } = window.PDFLib;
-        const pdf = await PDFDocument.load(bytes);
-        pdf.getPages().forEach(page => {
-            page.setRotation(degrees(normalizedRotation(page.getRotation().angle + selectedAngle)));
-        });
-        window.saveAs(new Blob([await pdf.save()], { type: 'application/pdf' }), 'rotated.pdf');
+        // Large attachments can make even a single-page PDF.js preview
+        // retain most of the input. Keep its painted canvas and page count,
+        // then reopen lazily if a new preview is requested after export.
+        if (file.size > 8 * 1024 * 1024 && previewDocument && !statusKey) {
+            const task = loadingTask;
+            previewDocument = loadingTask = null;
+            await task.destroy().catch(() => {});
+        }
+        const { blob } = await runPdfJob({ kind: 'rotate', file, angle: selectedAngle });
+        window.saveAs(blob, 'rotated.pdf');
         window.YYYTools.notify(t('status_done'), 'success');
     } catch (error) {
-        window.YYYTools.notify(t('err_rotate_failed', { message: error?.message || String(error) }), 'error');
+        window.YYYTools.notify(t('err_rotate_failed', { message: pdfError(error) }), 'error');
     } finally {
         exporting = false;
         refreshLabels();

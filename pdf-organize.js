@@ -1,3 +1,5 @@
+import { openPdf, runPdfJob, pdfError } from './pdf-jobs.js';
+import { createThumbnails } from './pdf-thumbnails.js';
 import { createPageOrder, movePage, removePage, getExportPageIndices } from './pdf-organize-core.js';
 import { calculateFittedCanvasSize } from './canvas-view-core.js';
 
@@ -7,17 +9,13 @@ const input = byId('file-organize');
 const grid = byId('organize-grid');
 const dialog = byId('organize-dialog');
 const cards = new Map();
-let sourceBytes = null;
 let sourceFile = null;
 let pdfDocument = null;
 let loadingTask = null;
 let fileRevision = 0;
 let renderRevision = 0;
 let previewTask = null;
-let thumbnailTask = null;
-let thumbnailQueue = [];
-let pumpingThumbnails = false;
-let observer = null;
+let thumbnails = null;
 let order = [];
 let selectedPage = null;
 let history = [];
@@ -37,7 +35,7 @@ function refreshControls() {
     const total = pdfDocument?.numPages || 0;
     const positions = new Map(order.map((page, index) => [page, index]));
     const index = positions.get(selectedPage) ?? -1;
-    const ready = Boolean(sourceBytes && total && order.length);
+    const ready = Boolean(sourceFile && total && order.length);
     byId('organize-count').textContent = total
         ? t('organize_count', { count: order.length, total, deleted: total - order.length }) : '';
     input.disabled = exporting;
@@ -143,58 +141,6 @@ async function renderPreview() {
     }
 }
 
-async function pumpThumbnails() {
-    if (pumpingThumbnails || !pdfDocument) return;
-    pumpingThumbnails = true;
-    const revision = fileRevision;
-    const pdf = pdfDocument;
-    try {
-        while (thumbnailQueue.length && revision === fileRevision) {
-            const pageNumber = thumbnailQueue.shift();
-            const card = cards.get(pageNumber);
-            if (!card || card.dataset.rendered) continue;
-            let page = null;
-            let raster = null;
-            try {
-                page = await pdf.getPage(pageNumber);
-                if (revision !== fileRevision) return;
-                const natural = page.getViewport({ scale: 1 });
-                const viewport = page.getViewport({ scale: Math.min(300 / natural.width, 360 / natural.height) });
-                raster = document.createElement('canvas');
-                raster.width = Math.max(1, Math.ceil(viewport.width));
-                raster.height = Math.max(1, Math.ceil(viewport.height));
-                const task = page.render({ canvasContext: raster.getContext('2d'), viewport });
-                thumbnailTask = task;
-                try { await task.promise; }
-                finally { if (thumbnailTask === task) thumbnailTask = null; }
-                if (revision !== fileRevision) return;
-                raster.setAttribute('aria-hidden', 'true');
-                card.querySelector('.organize-thumb').replaceChildren(raster);
-                card.dataset.rendered = 'true';
-                raster = null;
-            } catch (error) {
-                if (revision !== fileRevision) return;
-                card.dataset.failed = 'true';
-                card.querySelector('.organize-thumb-placeholder').textContent = t('organize_thumbnail_error');
-            } finally {
-                if (raster) raster.width = raster.height = 0;
-                page?.cleanup();
-            }
-        }
-    } finally {
-        pumpingThumbnails = false;
-        if (thumbnailQueue.length) pumpThumbnails();
-    }
-}
-
-function queueThumbnail(pageNumber) {
-    const card = cards.get(pageNumber);
-    if (!card || card.dataset.rendered || card.dataset.queued) return;
-    card.dataset.queued = 'true';
-    thumbnailQueue.push(pageNumber);
-    pumpThumbnails();
-}
-
 function createCard(pageNumber) {
     const card = document.createElement('li');
     card.className = 'organize-card';
@@ -219,18 +165,18 @@ function refreshGrid() {
     const wanted = new Set(order);
     for (const [pageNumber, card] of cards) {
         if (!wanted.has(pageNumber)) {
-            observer?.unobserve(card);
+            thumbnails.remove(card);
             card.remove();
             cards.delete(pageNumber);
         }
     }
     for (const pageNumber of order) {
-        if (!cards.has(pageNumber)) cards.set(pageNumber, createCard(pageNumber));
-        const card = cards.get(pageNumber);
-        grid.append(card);
-        if (!card.dataset.queued) {
-            if (observer) observer.observe(card);
-            else queueThumbnail(pageNumber);
+        if (cards.has(pageNumber)) grid.append(cards.get(pageNumber));
+        else {
+            const card = createCard(pageNumber);
+            cards.set(pageNumber, card);
+            grid.append(card);
+            thumbnails.observe(card);
         }
     }
     refreshControls();
@@ -278,14 +224,12 @@ input.addEventListener('change', async event => {
     const revision = ++fileRevision;
     renderRevision += 1;
     previewTask?.cancel();
-    thumbnailTask?.cancel();
-    previewTask = thumbnailTask = null;
-    observer?.disconnect();
-    thumbnailQueue = [];
+    previewTask = null;
+    thumbnails?.destroy();
+    thumbnails = null;
     const previousTask = loadingTask;
     loadingTask = null;
     pdfDocument = null;
-    sourceBytes = null;
     sourceFile = file;
     order = [];
     selectedPage = null;
@@ -307,34 +251,31 @@ input.addEventListener('change', async event => {
     input.value = '';
     previousTask?.destroy().catch(() => {});
     try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (revision !== fileRevision) return;
-        // PDF.js transfers its buffer to the worker. Export retains its own copy.
-        const task = window.pdfjsLib.getDocument({ data: bytes.slice() });
+        const task = await openPdf(file);
+        if (revision !== fileRevision) {
+            task.promise.catch(() => {});
+            return task.destroy().catch(() => {});
+        }
         loadingTask = task;
         const pdf = await task.promise;
         if (revision !== fileRevision) return;
         if (!pdf.numPages) throw new Error('PDF contains no pages');
-        sourceBytes = bytes;
         pdfDocument = pdf;
         order = createPageOrder(pdf.numPages);
         selectedPage = order[0];
         byId('drop-organize').classList.add('hidden');
         byId('organize-workbench').classList.remove('hidden');
-        if ('IntersectionObserver' in window) {
-            observer = new IntersectionObserver(entries => {
-                for (const entry of entries) {
-                    if (!entry.isIntersecting) continue;
-                    observer.unobserve(entry.target);
-                    queueThumbnail(Number(entry.target.dataset.page));
-                }
-            }, { rootMargin: '300px' });
-        }
+        thumbnails = createThumbnails(pdf, '.organize-thumb', card => {
+            card.dataset.failed = 'true';
+            card.querySelector('.organize-thumb-placeholder').textContent = t('organize_thumbnail_error');
+        });
         announce();
         refreshGrid();
         renderPreview();
     } catch (error) {
         if (revision !== fileRevision) return;
+        loadingTask?.destroy().catch(() => {});
+        loadingTask = null;
         announce(error?.name === 'PasswordException' ? 'organize_password_error' : 'organize_load_error', {}, true);
         refreshControls();
     }
@@ -413,24 +354,20 @@ byId('organize-dialog-close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => renderPreview());
 
 byId('do-organize').addEventListener('click', async () => {
-    if (!sourceBytes || !pdfDocument || exporting || !order.length) return;
-    const bytes = sourceBytes.slice();
+    if (!sourceFile || !pdfDocument || exporting || !order.length) return;
     const indices = getExportPageIndices(order, pdfDocument.numPages);
     const filename = `organized_${window.YYYTools.safeBaseName(sourceFile)}.pdf`;
     exporting = true;
     clearDrag();
     refreshControls();
     try {
-        const { PDFDocument } = window.PDFLib;
-        const source = await PDFDocument.load(bytes);
-        const output = await PDFDocument.create();
-        // Copy original PDF page objects in the visible order, preserving vector text and rotation.
-        const pages = await output.copyPages(source, indices);
-        pages.forEach(page => output.addPage(page));
-        window.saveAs(new Blob([await output.save()], { type: 'application/pdf' }), filename);
-        window.YYYTools.notify(t('status_done'), 'success');
+        const { blob, warning } = await runPdfJob({
+            kind: 'organize', file: sourceFile, pages: indices.map(index => index + 1)
+        });
+        window.saveAs(blob, filename);
+        window.YYYTools.notify(t(warning ? 'pdf_warning' : 'status_done'), warning ? 'error' : 'success');
     } catch (error) {
-        window.YYYTools.notify(t('organize_export_error', { message: error?.message || String(error) }), 'error');
+        window.YYYTools.notify(t('organize_export_error', { message: pdfError(error) }), 'error');
     } finally {
         exporting = false;
         refreshControls();

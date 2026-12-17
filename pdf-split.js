@@ -1,3 +1,5 @@
+import { openPdf, runPdfJob, pdfError } from './pdf-jobs.js';
+import { createThumbnails } from './pdf-thumbnails.js';
 import {
     chunkPageRanges,
     firstUnassignedPage,
@@ -22,10 +24,10 @@ const splitPreviewProgress = document.getElementById('split-preview-progress');
 const splitButton = document.getElementById('do-split');
 
 let splitFile = null;
-let splitPdfDoc = null;
+let loadingTask = null;
 let splitRanges = [];
 let previewDocument = null;
-let previewFile = null;
+let thumbnails = null;
 let previewGeneration = 0;
 
 function translate(key, params = {}) {
@@ -49,7 +51,7 @@ function currentSimpleMode() {
 }
 
 function totalPages() {
-    return splitPdfDoc ? splitPdfDoc.getPageCount() : 0;
+    return previewDocument?.numPages || 0;
 }
 
 function formatPageList(pages) {
@@ -83,7 +85,7 @@ function validationMessage(validation) {
 }
 
 function updateRangeSummary() {
-    if (!splitPdfDoc) {
+    if (!previewDocument) {
         splitRangeSummary.textContent = '';
         delete splitRangeSummary.dataset.state;
         return;
@@ -205,77 +207,26 @@ function updateSimpleMode() {
     splitPageOptions.classList.toggle('hidden', mode !== 'pages');
 }
 
-async function renderPreview() {
-    if (!splitFile || currentWorkflow() !== 'advanced') return;
-    if (previewFile === splitFile && splitPreviewGrid.children.length === totalPages()) {
-        updatePreviewAssignments();
-        return;
-    }
-
-    const generation = ++previewGeneration;
-    splitPreviewGrid.replaceChildren();
-    splitPreviewProgress.textContent = translate('split_preview_loading', {
-        current: 0,
-        total: totalPages()
+function renderPreview() {
+    if (!previewDocument || thumbnails) return;
+    thumbnails = createThumbnails(previewDocument, '.split-preview-canvas-wrap', card => {
+        card.querySelector('.split-preview-canvas-wrap').textContent = translate('organize_thumbnail_error');
     });
-
-    try {
-        if (previewDocument) await previewDocument.destroy();
-        previewDocument = await window.pdfjsLib.getDocument({ data: await splitFile.arrayBuffer() }).promise;
-        previewFile = splitFile;
-
-        for (let pageNumber = 1; pageNumber <= previewDocument.numPages; pageNumber += 1) {
-            if (generation !== previewGeneration) return;
-            const page = await previewDocument.getPage(pageNumber);
-            const originalViewport = page.getViewport({ scale: 1 });
-            const cssScale = Math.min(1, 150 / originalViewport.width, 190 / originalViewport.height);
-            const viewport = page.getViewport({ scale: cssScale });
-            const outputScale = Math.min(2, window.devicePixelRatio || 1);
-
-            const card = document.createElement('div');
-            card.className = 'split-preview-card';
-            card.dataset.page = String(pageNumber);
-            card.setAttribute('role', 'group');
-
-            const canvasWrap = document.createElement('div');
-            canvasWrap.className = 'split-preview-canvas-wrap';
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
-            canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
-            canvas.style.width = `${viewport.width}px`;
-            canvas.style.height = `${viewport.height}px`;
-            canvas.setAttribute('aria-hidden', 'true');
-            canvasWrap.appendChild(canvas);
-
-            const meta = document.createElement('div');
-            meta.className = 'split-preview-meta';
-            const pageLabel = document.createElement('span');
-            pageLabel.className = 'split-preview-page';
-            const outputBadge = document.createElement('span');
-            outputBadge.className = 'split-preview-output';
-            meta.append(pageLabel, outputBadge);
-            card.append(canvasWrap, meta);
-            splitPreviewGrid.appendChild(card);
-
-            await page.render({
-                canvasContext: canvas.getContext('2d'),
-                viewport,
-                transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0]
-            }).promise;
-            page.cleanup();
-            updatePreviewAssignments();
-            splitPreviewProgress.textContent = translate('split_preview_loading', {
-                current: pageNumber,
-                total: previewDocument.numPages
-            });
-        }
-
-        splitPreviewProgress.textContent = translate('split_page_count', { count: previewDocument.numPages });
-    } catch (error) {
-        if (generation !== previewGeneration) return;
-        splitPreviewProgress.textContent = '';
-        reportError('err_split_failed', { message: error && error.message ? error.message : String(error) });
+    const fragment = document.createDocumentFragment();
+    for (let number = 1; number <= totalPages(); number++) {
+        const card = document.createElement('div');
+        card.className = 'split-preview-card';
+        card.dataset.page = String(number);
+        card.setAttribute('role', 'group');
+        card.innerHTML = '<div class="split-preview-canvas-wrap"></div>' +
+            '<div class="split-preview-meta"><span class="split-preview-page"></span>' +
+            '<span class="split-preview-output"></span></div>';
+        fragment.append(card);
+        thumbnails.observe(card);
     }
+    splitPreviewGrid.append(fragment);
+    updatePreviewAssignments();
+    splitPreviewProgress.textContent = translate('split_page_count', { count: totalPages() });
 }
 
 function updateWorkflow() {
@@ -287,12 +238,13 @@ function updateWorkflow() {
 
 function resetSplitState() {
     previewGeneration += 1;
-    if (previewDocument) previewDocument.destroy().catch(() => {});
+    thumbnails?.destroy();
+    thumbnails = null;
+    loadingTask?.destroy().catch(() => {});
+    loadingTask = null;
     splitFile = null;
-    splitPdfDoc = null;
     splitRanges = [];
     previewDocument = null;
-    previewFile = null;
     splitName.textContent = '';
     splitPageCount.textContent = '';
     splitRangeList.replaceChildren();
@@ -308,11 +260,12 @@ function resetSplitState() {
     splitEndInput.max = 1;
 }
 
-async function buildPdfFromIndices(pageIndices) {
-    const pdf = await window.PDFLib.PDFDocument.create();
-    const pages = await pdf.copyPages(splitPdfDoc, pageIndices);
-    pages.forEach(page => pdf.addPage(page));
-    return pdf.save();
+async function exportRanges(outputs, zipName) {
+    const { blob } = await runPdfJob({ kind: 'split', file: splitFile, outputs }, {
+        progress: percent => { splitButton.textContent = translate('processing') + ' ' + percent + '%'; }
+    });
+    window.saveAs(blob, outputs.length === 1 ? outputs[0].name : zipName);
+    window.notify(translate('status_done'), 'success');
 }
 
 async function runSimpleSplit() {
@@ -328,18 +281,10 @@ async function runSimpleSplit() {
             return reportError('err_split_after_range', { lastSplitPage });
         }
 
-        const zip = new window.JSZip();
-        zip.file(
-            `${baseName}_part_1_pages_1-${splitAfter}.pdf`,
-            await buildPdfFromIndices(Array.from({ length: splitAfter }, (_, index) => index))
-        );
-        zip.file(
-            `${baseName}_part_2_pages_${splitAfter + 1}-${pageCount}.pdf`,
-            await buildPdfFromIndices(Array.from({ length: pageCount - splitAfter }, (_, index) => index + splitAfter))
-        );
-        window.saveAs(await zip.generateAsync({ type: 'blob' }), `${baseName}_split_two_parts.zip`);
-        window.notify(translate('status_done'), 'success');
-        return;
+        return exportRanges([
+            { name: `${baseName}_part_1_pages_1-${splitAfter}.pdf`, start: 1, end: splitAfter },
+            { name: `${baseName}_part_2_pages_${splitAfter + 1}-${pageCount}.pdf`, start: splitAfter + 1, end: pageCount }
+        ], `${baseName}_split_two_parts.zip`);
     }
 
     const start = Number(splitStartInput.value);
@@ -350,52 +295,21 @@ async function runSimpleSplit() {
     }
     if (start > end) return reportError('err_start_greater_than_end');
 
-    if (start === end) {
-        window.saveAs(
-            new Blob([await buildPdfFromIndices([start - 1])], { type: 'application/pdf' }),
-            `${baseName}_page_${start}.pdf`
-        );
-        window.notify(translate('status_done'), 'success');
-        return;
+    const outputs = [];
+    for (let number = start; number <= end; number++) {
+        outputs.push({ name: `${baseName}_page_${number}.pdf`, start: number, end: number });
     }
-
-    const zip = new window.JSZip();
-    for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-        zip.file(`${baseName}_page_${pageNumber}.pdf`, await buildPdfFromIndices([pageNumber - 1]));
-    }
-    window.saveAs(await zip.generateAsync({ type: 'blob' }), `${baseName}_pages_${start}-${end}.zip`);
-    window.notify(translate('status_done'), 'success');
+    return exportRanges(outputs, `${baseName}_pages_${start}-${end}.zip`);
 }
 
 async function runAdvancedSplit() {
     const validation = validateSplitRanges(splitRanges, totalPages());
-    if (!validation.valid) {
-        window.notify(validationMessage(validation), 'error');
-        return;
-    }
-
+    if (!validation.valid) return window.notify(validationMessage(validation), 'error');
     const baseName = safeName(splitFile);
-    const outputs = [];
-    for (let index = 0; index < validation.ranges.length; index += 1) {
-        const range = validation.ranges[index];
-        const pageIndices = Array.from(
-            { length: range.end - range.start + 1 },
-            (_, pageIndex) => range.start + pageIndex - 1
-        );
-        outputs.push({
-            name: `${baseName}_part_${index + 1}_pages_${range.start}-${range.end}.pdf`,
-            bytes: await buildPdfFromIndices(pageIndices)
-        });
-    }
-
-    if (outputs.length === 1) {
-        window.saveAs(new Blob([outputs[0].bytes], { type: 'application/pdf' }), outputs[0].name);
-    } else {
-        const zip = new window.JSZip();
-        outputs.forEach(output => zip.file(output.name, output.bytes));
-        window.saveAs(await zip.generateAsync({ type: 'blob' }), `${baseName}_custom_split.zip`);
-    }
-    window.notify(translate('status_done'), 'success');
+    const outputs = validation.ranges.map(({ start, end }, index) => ({
+        name: `${baseName}_part_${index + 1}_pages_${start}-${end}.pdf`, start, end
+    }));
+    return exportRanges(outputs, `${baseName}_custom_split.zip`);
 }
 
 document.querySelectorAll('input[name="split-mode"]').forEach(input => {
@@ -423,20 +337,22 @@ fileInput.addEventListener('change', async event => {
     const nextFile = event.target.files[0];
     if (!nextFile) return;
 
-    previewGeneration += 1;
-    if (previewDocument) await previewDocument.destroy().catch(() => {});
-    previewDocument = null;
-    previewFile = null;
-    splitPreviewGrid.replaceChildren();
-    splitPreviewProgress.textContent = '';
-
+    resetSplitState();
+    const generation = previewGeneration;
+    event.target.value = '';
     try {
-        const bytes = await nextFile.arrayBuffer();
-        const nextPdfDoc = await window.PDFLib.PDFDocument.load(bytes);
-        const pageCount = nextPdfDoc.getPageCount();
-
+        const task = await openPdf(nextFile);
+        if (generation !== previewGeneration) {
+            task.promise.catch(() => {});
+            return task.destroy().catch(() => {});
+        }
+        loadingTask = task;
+        const pdf = await task.promise;
+        if (generation !== previewGeneration) return;
+        const pageCount = pdf.numPages;
+        if (!pageCount) throw new Error(translate('err_pdf_invalid'));
         splitFile = nextFile;
-        splitPdfDoc = nextPdfDoc;
+        previewDocument = pdf;
         splitRanges = [{ start: 1, end: 1 }];
         splitName.textContent = nextFile.name;
         splitPageCount.textContent = translate('split_page_count', { count: pageCount });
@@ -450,37 +366,31 @@ fileInput.addEventListener('change', async event => {
         refreshRangeUI();
         updateWorkflow();
     } catch (error) {
+        if (generation !== previewGeneration) return;
         resetSplitState();
-        event.target.value = '';
-        reportError('err_split_failed', { message: error && error.message ? error.message : String(error) });
+        reportError('err_split_failed', { message: pdfError(error) });
     }
 });
 
 splitButton.addEventListener('click', async () => {
-    if (!splitFile || !splitPdfDoc) return;
-    if (currentWorkflow() === 'advanced') {
-        const validation = validateSplitRanges(splitRanges, totalPages());
-        if (!validation.valid) {
-            window.notify(validationMessage(validation), 'error');
-            return;
-        }
-    }
-
+    if (!splitFile || !previewDocument || splitButton.disabled) return;
+    fileInput.disabled = true;
     window.setBusy(splitButton, true);
     try {
         if (currentWorkflow() === 'advanced') await runAdvancedSplit();
         else await runSimpleSplit();
     } catch (error) {
-        reportError('err_split_failed', { message: error && error.message ? error.message : String(error) });
+        reportError('err_split_failed', { message: pdfError(error) });
     } finally {
+        fileInput.disabled = false;
         window.setBusy(splitButton, false, 'btn_split_dl');
     }
 });
 
 window.addEventListener('yyy:languagechange', () => {
-    if (splitPdfDoc) splitPageCount.textContent = translate('split_page_count', { count: totalPages() });
+    if (previewDocument) splitPageCount.textContent = translate('split_page_count', { count: totalPages() });
     refreshRangeUI();
-    if (previewFile) splitPreviewProgress.textContent = translate('split_page_count', { count: totalPages() });
+    if (thumbnails) splitPreviewProgress.textContent = translate('split_page_count', { count: totalPages() });
 });
 
 updateSimpleMode();

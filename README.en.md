@@ -20,7 +20,7 @@
 
 ## Overview
 
-3Y Toolbox is a single-page collection of PDF, image, and video utilities. Selected files remain on the user's device: conversion, merging, compression, trimming, and output generation are performed by JavaScript inside the browser, with no file upload to a backend server.
+3Y Toolbox is a single-page collection of PDF, image, and video utilities. Selected files remain on the user's device: conversion, merging, compression, trimming, and output generation are performed by JavaScript and WebAssembly inside the browser, with no file upload to a backend server.
 
 It works well for quick everyday document tasks and can be deployed as a static site. The interface supports Traditional Chinese, English, and Japanese, and automatically follows the operating system's light or dark color preference.
 
@@ -28,13 +28,13 @@ It works well for quick everyday document tasks and can be deployed as a static 
 
 | Tool | What it does | Output |
 | --- | --- | --- |
-| PDF to Image | Converts every PDF page to JPG or PNG | Images or ZIP |
+| PDF to Image | Converts every PDF page to JPG or PNG | ZIP |
 | Images to PDF | Combines multiple JPG/PNG images into one document | PDF |
 | Merge PDF | Combines PDFs with drag-to-reorder support | PDF |
 | Organize PDF | Preview, reorder, or delete pages, with options to undo edits or restore the original pages | PDF |
 | Split PDF | Simple two-part or page-by-page splitting, plus page previews and custom multi-range outputs | PDF or ZIP |
-| Compress PDF | Rasterizes pages and rebuilds the PDF at a selected image quality | PDF |
-| Unlock PDF | Uses a known password to rebuild an unprotected PDF | PDF |
+| Compress PDF | Keep searchable text with lossless compression, or rasterize scans at a selected quality | PDF |
+| Unlock PDF | Use a known password to remove encryption with QPDF while preserving text, links and forms | PDF |
 | Rotate PDF | Preview rotation page by page and rotate every page clockwise by 90°, 180°, or 270° | PDF |
 | PDF Watermark | Customize the text style, angle, and layout, preview page by page, apply to all or selected pages, and redact content using black rectangles or a brush | PDF |
 | HEIC to JPG | Converts one or more HEIC/HEIF photos to JPG | JPG |
@@ -64,10 +64,10 @@ The first visit uses an internet connection to load frontend libraries from CDNs
 
 The background removal tool downloads an AI model of about 40 MB on first use. The browser caches the model, and the image itself is never sent to the model host or another server.
 
-The video tools download an FFmpeg WebAssembly core of about 32 MB on the first job. Video data is written only to the browser's temporary in-memory file system and removed after processing.
+The video tools download an FFmpeg WebAssembly core of about 32 MB on the first job. The browser mounts the original video read-only when possible and cleans up mounts and temporary files after processing.
 
 > [!IMPORTANT]
-> **Compress PDF** and **Unlock PDF** rasterize every page before rebuilding the document. This makes browser-only processing possible, but text in the output can no longer be selected or searched. Unlocking only works when you know the original password and the browser PDF engine supports that document.
+> Unlocking and lossless compression run locally in a Web Worker. A password is used only for the current unlock operation. If lossless compression cannot reduce the size, keep the original. No new file is downloaded. Scans without text remain images. Rasterization removes selectable text. Rewriting a PDF may invalidate digital signatures.
 
 ## How to Use
 
@@ -101,8 +101,9 @@ For repeated watermarks, spacing from 0–240 pt controls pattern density. Angle
 - HTML, CSS, and vanilla JavaScript
 - [Tailwind CSS](https://tailwindcss.com/) via CDN
 - [PDF.js](https://mozilla.github.io/pdf.js/) for reading and rendering PDF pages
-- [pdf-lib](https://pdf-lib.js.org/) for creating PDFs and merging, splitting, rotating, or reordering their pages
-- [JSZip](https://stuk.github.io/jszip/) for multi-file archives
+- [pdf-lib](https://pdf-lib.js.org/) for splitting, rotation, image import and watermarking
+- [QPDF WASM](https://github.com/soulehshaikh99/qpdf-wasm) for unlocking, lossless compression, merging and reordering
+- [Rust/WASM](docs/pdf-processing.md) for incremental ZIP CRC-32 and RGB packing after redaction
 - [FileSaver.js](https://github.com/eligrey/FileSaver.js/) for saving generated files
 - [heic-to](https://github.com/hoppergee/heic-to) for HEIC/HEIF conversion
 - [IMG.LY background-removal](https://github.com/imgly/background-removal-js) for in-browser ONNX Runtime Web and WebAssembly background removal (AGPL-3.0)
@@ -122,6 +123,14 @@ YYPDFTools/
 ├── pdf-split-core.js          # Page range validation and grouping
 ├── pdf-rotate.js              # PDF rotation, live preview, and export
 ├── pdf-rotate.css             # PDF rotation workspace styles
+├── pdf-tools.js               # Compression, unlock, merge and conversion UI
+├── pdf-jobs.js                # Worker lifecycle and PDF.js range reads
+├── pdf-worker.js              # PDF exports and QPDF WASM
+├── pdf-thumbnails.js          # Visible thumbnails and canvas cleanup
+├── pdf-output.js              # Chunked ZIP and image PDF assembly
+├── rust/                      # Rust source, build script and WASM
+├── vendor/qpdf/               # QPDF WASM and notices
+├── vendor/pdf-lib/            # pdf-lib and license
 ├── pdf-watermark.js           # PDF watermark controller and live preview
 ├── pdf-watermark-core.js      # Watermark settings, layout, and PDF geometry helpers
 ├── pdf-organize.js            # PDF page management, thumbnails, and enlarged preview
@@ -151,7 +160,7 @@ YYPDFTools/
 
 - The latest Chrome, Edge, Firefox, or Safari is recommended.
 - Large or high-resolution PDFs can consume significant memory. If the browser closes the tab, process fewer pages or work in smaller batches.
-- Encrypted PDF support depends on PDF.js; some encryption methods cannot be unlocked in the browser.
+- Serve the project over HTTP or HTTPS, including workers and .wasm files. Unlocking requires a known password and a QPDF-supported encryption method. ZIP output must be under 4 GiB.
 - Rasterized compression is most useful for scanned PDFs and may not reduce text-heavy documents.
 - HEIC support depends on browser and decoder compatibility.
 - Automatic background removal requires a modern browser with WebAssembly support and downloads its AI model on first use.

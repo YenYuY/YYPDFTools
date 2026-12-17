@@ -171,6 +171,7 @@ async function fetchBlobUrl(url, mime, onProgress, signal) {
 }
 
 function resetEngine() {
+    ffmpeg?.terminate();
     ffmpeg = null;
     enginePromise = null;
     engineBlobUrls.forEach(url => URL.revokeObjectURL(url));
@@ -189,6 +190,11 @@ async function ensureEngine(job) {
             null,
             job.controller.signal
         );
+        if (job.controller.signal.aborted) {
+            URL.revokeObjectURL(coreURL);
+            throw cancelledError();
+        }
+        engineBlobUrls.push(coreURL);
         const wasmURL = await fetchBlobUrl(
             `${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`,
             'application/wasm',
@@ -198,7 +204,11 @@ async function ensureEngine(job) {
             },
             job.controller.signal
         );
-        engineBlobUrls = [coreURL, wasmURL];
+        if (job.controller.signal.aborted) {
+            URL.revokeObjectURL(wasmURL);
+            throw cancelledError();
+        }
+        engineBlobUrls.push(wasmURL);
         const instance = new window.FFmpegWASM.FFmpeg();
         instance.on('progress', ({ progress }) => {
             if (!activeJob) return;
@@ -221,7 +231,7 @@ async function ensureEngine(job) {
         job.onProgress(100);
         return instance;
     })().catch(error => {
-        resetEngine();
+        if (activeJob === job) resetEngine();
         throw error;
     });
     return enginePromise;
@@ -253,33 +263,53 @@ async function runVideoJob({ state, file, outputExtension, mime, buildArgs, expe
     const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const inputPath = `input-${stamp}.${videoFileExtension(file.name)}`;
     const outputPath = `output-${stamp}.${outputExtension}`;
+    const directory = '/input-' + stamp;
     let instance;
+    let mounted = false;
+    let outputSize = 0;
     try {
         instance = await ensureEngine(job);
         if (controller.signal.aborted) throw cancelledError();
         setStatus(state, 'video_status_preparing');
         setProgress(state, 0, true);
-        const inputData = new Uint8Array(await file.arrayBuffer());
-        if (controller.signal.aborted) throw cancelledError();
-        await instance.writeFile(inputPath, inputData, { signal: controller.signal });
+        // Let FFmpeg seek in the original Blob. Avoid materializing a second
+        // copy of a large video on the main thread and in MEMFS.
+        await instance.createDir(directory);
+        mounted = await instance.mount('WORKERFS', { blobs: [{ name: inputPath, data: file }] }, directory);
+        if (!mounted) {
+            const inputData = new Uint8Array(await file.arrayBuffer());
+            if (controller.signal.aborted) throw cancelledError();
+            await instance.writeFile(inputPath, inputData, { signal: controller.signal });
+        }
+        const source = mounted ? directory + '/' + inputPath : inputPath;
         setStatus(state, 'video_status_processing', { percent: 0 });
-        const exitCode = await instance.exec(buildArgs(inputPath, outputPath), -1, { signal: controller.signal });
+        const exitCode = await instance.exec(buildArgs(source, outputPath), -1, { signal: controller.signal });
         if (exitCode !== 0) throw new Error(job.lastLog || `FFmpeg exited with code ${exitCode}`);
         const outputData = await instance.readFile(outputPath, 'binary', { signal: controller.signal });
+        outputSize = outputData.byteLength;
         return new Blob([outputData], { type: mime });
+    } catch (error) {
+        // Terminating FFmpeg during a mount may reject with its own error.
+        if (controller.signal.aborted) throw cancelledError();
+        throw error;
     } finally {
         if (instance?.loaded) {
-            await instance.deleteFile(inputPath).catch(() => {});
+            if (mounted) await instance.unmount(directory).catch(() => {});
+            else await instance.deleteFile(inputPath).catch(() => {});
+            await instance.deleteDir(directory).catch(() => {});
             await instance.deleteFile(outputPath).catch(() => {});
         }
-        if (activeJob === job) activeJob = null;
+        if (activeJob === job) {
+            // Deleting files doesn't shrink a grown WASM heap.
+            if (Math.max(file.size, outputSize) >= 128 * 1024 * 1024) resetEngine();
+            activeJob = null;
+        }
     }
 }
 
 function cancelCurrentJob(state) {
     if (!activeJob) return;
     activeJob.controller.abort();
-    if (ffmpeg?.loaded) ffmpeg.terminate();
     resetEngine();
     activeJob = null;
     setBusy(state, false);
