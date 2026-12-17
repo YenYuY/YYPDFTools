@@ -20,7 +20,7 @@
 
 ## 專案簡介
 
-3Y 工具箱是一套單頁式 PDF／圖片／影片處理工具。使用者選取的檔案會留在自己的裝置上，轉換、合併、壓縮、剪輯與重新輸出都由瀏覽器端 JavaScript 完成，不需要把檔案傳送到後端伺服器。
+3Y 工具箱是一套單頁式 PDF／圖片／影片處理工具。使用者選取的檔案會留在自己的裝置上，轉換、合併、壓縮、剪輯與重新輸出都由瀏覽器端的 JavaScript 與 WebAssembly 完成，不需要把檔案傳送到後端伺服器。
 
 專案適合快速處理日常文件，也適合直接部署為靜態網站。介面支援繁體中文、英文與日文，並會依作業系統設定自動切換亮色或深色模式。
 
@@ -28,13 +28,13 @@
 
 | 工具 | 說明 | 輸出 |
 | --- | --- | --- |
-| PDF 轉圖片 | 將 PDF 每一頁轉成 JPG 或 PNG | 單張圖片或 ZIP |
+| PDF 轉圖片 | 將 PDF 每一頁轉成 JPG 或 PNG | ZIP |
 | 圖片轉 PDF | 將多張 JPG／PNG 合併為一份 PDF | PDF |
 | PDF 合併 | 合併多份 PDF，並可拖曳調整順序 | PDF |
 | PDF 頁面管理 | 預覽、重新排序或刪除頁面，支援復原與還原原始頁面 | PDF |
 | PDF 分割 | 簡單模式可切成兩份或逐頁拆分；進階模式可預覽頁面並自訂多個輸出範圍 | PDF 或 ZIP |
-| PDF 壓縮 | 將頁面點陣化後，以可選畫質重建 PDF | PDF |
-| PDF 解鎖 | 輸入已知密碼後，重建為無密碼 PDF | PDF |
+| PDF 壓縮 | 預設無損壓縮，保留可搜尋文字。掃描檔可另選轉成圖片並調整畫質 | PDF |
+| PDF 解鎖 | 輸入已知密碼，由 QPDF 移除加密並保留文字、連結與表單 | PDF |
 | PDF 旋轉 | 逐頁即時預覽旋轉效果，將所有頁面順時針旋轉 90°、180° 或 270° | PDF |
 | PDF 浮水印 | 自訂文字樣式、角度和排列，逐頁預覽並套用至全部或指定頁面，也可用黑色方框或筆刷遮蔽內容 | PDF |
 | HEIC 轉 JPG | 將一張或多張 HEIC／HEIF 照片轉為 JPG | JPG |
@@ -64,10 +64,10 @@ PDF 浮水印支援無襯線、襯線與等寬字型，使用裝置上的字型�
 
 圖片去背功能會在第一次使用時額外下載約 40 MB 的 AI 模型；模型會由瀏覽器快取，圖片內容不會傳送給模型主機或其他伺服器。
 
-影片工具會在第一次處理時額外下載約 32 MB 的 FFmpeg WebAssembly 核心。影片內容只會寫入瀏覽器內的暫存檔案系統；處理完成後即清除。
+影片工具會在第一次處理時額外下載約 32 MB 的 FFmpeg WebAssembly 核心。工具優先唯讀掛載原始影片，在瀏覽器內處理，結束時解除掛載並清除暫存檔。
 
 > [!IMPORTANT]
-> 「PDF 壓縮」與「PDF 解鎖」會把每一頁轉成影像後重建 PDF。這能在瀏覽器中完成處理，但輸出的文字將無法選取或搜尋。解鎖功能只適用於你已知原始密碼、且瀏覽器 PDF 引擎能讀取的文件。
+> 解鎖與「保留文字」壓縮在本機的 Web Worker 執行。密碼只用於當次解鎖。無損壓縮若未縮小檔案，工具會提示保留原檔，不另下載。掃描檔沒有文字層時不會自動辨識文字。「轉成圖片」模式會移除可選取的文字。重新寫入 PDF 可能使數位簽章失效。
 
 ## 使用方式
 
@@ -101,8 +101,9 @@ PDF 編輯器採用左側精簡懸浮工具列，筆刷粗細與操作說明收�
 - HTML、CSS、原生 JavaScript
 - [Tailwind CSS](https://tailwindcss.com/)（CDN）
 - [PDF.js](https://mozilla.github.io/pdf.js/)：讀取與繪製 PDF 頁面
-- [pdf-lib](https://pdf-lib.js.org/) 用於建立、合併、分割、旋轉和重新排列 PDF 頁面
-- [JSZip](https://stuk.github.io/jszip/)：封裝多檔下載
+- [pdf-lib](https://pdf-lib.js.org/) 用於分割、旋轉、圖片轉 PDF 與浮水印
+- [QPDF WASM](https://github.com/soulehshaikh99/qpdf-wasm) 用於解鎖、保留文字壓縮、合併與頁面管理
+- [Rust／WASM](docs/pdf-processing.md) 分塊計算 ZIP CRC-32、打包遮蔽後的 RGB 像素
 - [FileSaver.js](https://github.com/eligrey/FileSaver.js/)：儲存瀏覽器產生的檔案
 - [heic-to](https://github.com/hoppergee/heic-to)：HEIC／HEIF 轉 JPG
 - [IMG.LY background-removal](https://github.com/imgly/background-removal-js)：透過 ONNX Runtime Web 與 WebAssembly 在瀏覽器內自動去背（AGPL-3.0）
@@ -122,6 +123,14 @@ YYPDFTools/
 ├── pdf-split-core.js          # 分割範圍的驗證與分組
 ├── pdf-rotate.js              # PDF 旋轉、即時預覽與匯出
 ├── pdf-rotate.css             # PDF 旋轉工作區樣式
+├── pdf-tools.js               # 壓縮、解鎖、合併與圖片轉換介面
+├── pdf-jobs.js                # Worker 生命週期、PDF.js 分段讀取
+├── pdf-worker.js              # PDF 匯出與 QPDF WASM
+├── pdf-thumbnails.js          # 可視範圍縮圖與畫布回收
+├── pdf-output.js              # 分段組合 ZIP 和影像 PDF
+├── rust/                      # Rust 原始碼、建置腳本與 WASM
+├── vendor/qpdf/               # QPDF WASM 與授權文件
+├── vendor/pdf-lib/            # pdf-lib 與授權文件
 ├── pdf-watermark.js           # PDF 浮水印控制器與即時預覽
 ├── pdf-watermark-core.js      # 浮水印設定、排列與 PDF 幾何工具
 ├── pdf-organize.js            # PDF 頁面管理、縮圖與放大預覽
@@ -151,7 +160,7 @@ YYPDFTools/
 
 - 建議使用最新版 Chrome、Edge、Firefox 或 Safari。
 - 大型或高解析度 PDF 會使用較多記憶體。若瀏覽器分頁被系統終止，請減少頁數或分批處理。
-- 加密 PDF 的支援程度取決於 PDF.js；部分加密方式可能無法在瀏覽器中解鎖。
+- 請透過 HTTP 或 HTTPS 提供整個專案，包含 Worker 與 .wasm 檔案。解鎖需要已知密碼及 QPDF 支援的加密方式。ZIP 輸出須小於 4 GiB。
 - 點陣化壓縮較適合掃描型 PDF；以文字為主的 PDF 不一定會變小。
 - HEIC 支援取決於瀏覽器與影像解碼套件的相容性。
 - 自動去背需要支援 WebAssembly 的現代瀏覽器；第一次使用需下載 AI 模型。

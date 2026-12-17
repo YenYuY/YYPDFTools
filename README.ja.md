@@ -20,7 +20,7 @@
 
 ## 概要
 
-3Y ツールボックスは、PDF、画像、動画を扱うシングルページのユーティリティ集です。選択したファイルは端末内に残り、変換・結合・圧縮・トリミング・出力はすべてブラウザ内の JavaScript で実行されます。ファイルをバックエンドサーバーへアップロードする必要はありません。
+3Y ツールボックスは、PDF、画像、動画を扱うシングルページのユーティリティ集です。選択したファイルは端末内に残り、変換・結合・圧縮・トリミング・出力はすべてブラウザ内の JavaScript と WebAssembly で実行されます。ファイルをバックエンドサーバーへアップロードする必要はありません。
 
 日常的な文書処理にすぐ使えるほか、静的サイトとしてそのまま公開できます。繁体字中国語、英語、日本語に対応し、OS の設定に合わせてライト／ダークテーマを自動で切り替えます。
 
@@ -28,13 +28,13 @@
 
 | ツール | 内容 | 出力 |
 | --- | --- | --- |
-| PDF 画像変換 | PDF の各ページを JPG または PNG に変換 | 画像または ZIP |
+| PDF 画像変換 | PDF の各ページを JPG または PNG に変換 | ZIP |
 | 画像 PDF 変換 | 複数の JPG／PNG を 1 つの文書に結合 | PDF |
 | PDF 結合 | 複数の PDF を結合し、ドラッグで順序を変更 | PDF |
 | PDF ページ管理 | ページのプレビュー、並べ替え、削除。編集の取り消しや元のページ構成への復元が可能 | PDF |
 | PDF 分割 | シンプルな 2 分割・ページ分割に加え、ページプレビューと複数の出力範囲を設定可能 | PDF または ZIP |
-| PDF 圧縮 | ページをラスタライズし、選択した画質で PDF を再構築 | PDF |
-| PDF 解除 | 既知のパスワードを使って、保護されていない PDF を再構築 | PDF |
+| PDF 圧縮 | 文字を保持する可逆圧縮が標準。スキャンには画質を選べる画像化モードも用意 | PDF |
+| PDF 解除 | 既知のパスワードと QPDF で暗号化を解除し、文字、リンク、フォームを保持 | PDF |
 | PDF 回転 | 回転後の表示をページごとに確認し、全ページを時計回りに 90°、180°、270° のいずれかに回転 | PDF |
 | PDF 透かし | 文字のスタイル、角度、配置を設定し、ページごとにプレビュー。全ページまたは指定ページへの適用と、黒い矩形やブラシでの墨消しに対応 | PDF |
 | HEIC JPG 変換 | 1 枚または複数の HEIC／HEIF 写真を JPG に変換 | JPG |
@@ -64,10 +64,10 @@ PDF の透かしはサンセリフ、セリフ、等幅フォントに対応し�
 
 背景削除機能は初回利用時に約 40 MB の AI モデルを追加でダウンロードします。モデルはブラウザにキャッシュされ、画像データがモデル配信元や他のサーバーへ送信されることはありません。
 
-動画ツールは初回処理時に約 32 MB の FFmpeg WebAssembly コアをダウンロードします。動画データはブラウザ内の一時ファイルシステムだけに書き込まれ、処理後に削除されます。
+動画ツールは初回処理時に約 32 MB の FFmpeg WebAssembly コアをダウンロードします。可能な場合は元の動画を読み取り専用でマウントし、ブラウザ内で処理した後、マウントを解除して一時ファイルを削除します。
 
 > [!IMPORTANT]
-> 「PDF 圧縮」と「PDF 解除」は、各ページを画像化してから PDF を再構築します。ブラウザだけで処理できますが、出力文書の文字は選択・検索できなくなります。解除機能は、元のパスワードが分かっていて、ブラウザの PDF エンジンがその文書を読み取れる場合に限り利用できます。
+> 解除と可逆圧縮は端末内の Web Worker で実行します。パスワードはその解除処理にのみ使用します。可逆圧縮で小さくならない場合はダウンロードせず、元のファイルの使用を案内します。文字層のないスキャンに OCR は行いません。画像化モードでは文字を選択できなくなります。PDF の書き換えで電子署名が無効になる場合があります。
 
 ## 使い方
 
@@ -101,8 +101,9 @@ PDF エディターでは左側にコンパクトなフローティングツー�
 - HTML、CSS、Vanilla JavaScript
 - [Tailwind CSS](https://tailwindcss.com/)（CDN）
 - [PDF.js](https://mozilla.github.io/pdf.js/)：PDF ページの読み込みと描画
-- PDF の作成、結合、分割、回転、ページの並べ替えに [pdf-lib](https://pdf-lib.js.org/) を使用
-- [JSZip](https://stuk.github.io/jszip/)：複数ファイルの ZIP 化
+- [pdf-lib](https://pdf-lib.js.org/) で分割、回転、画像の PDF 化、透かしの追加を実行
+- [QPDF WASM](https://github.com/soulehshaikh99/qpdf-wasm) で解除、可逆圧縮、結合、並べ替えを実行
+- [Rust/WASM](docs/pdf-processing.md) で ZIP の CRC-32 計算と黒塗り後の RGB 変換を分割処理
 - [FileSaver.js](https://github.com/eligrey/FileSaver.js/)：生成ファイルの保存
 - [heic-to](https://github.com/hoppergee/heic-to)：HEIC／HEIF 変換
 - [IMG.LY background-removal](https://github.com/imgly/background-removal-js)：ONNX Runtime Web と WebAssembly によるブラウザ内背景削除（AGPL-3.0）
@@ -122,6 +123,14 @@ YYPDFTools/
 ├── pdf-split-core.js          # ページ範囲の検証とグループ化
 ├── pdf-rotate.js              # PDF の回転、リアルタイムプレビュー、書き出し
 ├── pdf-rotate.css             # PDF 回転画面のスタイル
+├── pdf-tools.js               # 圧縮、解除、結合、画像変換の UI
+├── pdf-jobs.js                # Worker の管理と PDF.js の部分読み込み
+├── pdf-worker.js              # PDF 出力と QPDF WASM
+├── pdf-thumbnails.js          # 表示範囲のサムネイルとメモリ解放
+├── pdf-output.js              # ZIP と画像 PDF の分割生成
+├── rust/                      # Rust ソース、ビルドスクリプト、WASM
+├── vendor/qpdf/               # QPDF WASM とライセンス
+├── vendor/pdf-lib/            # pdf-lib とライセンス
 ├── pdf-watermark.js           # PDF 透かしの制御とリアルタイムプレビュー
 ├── pdf-watermark-core.js      # 透かしの設定・配置と PDF 座標処理の補助関数
 ├── pdf-organize.js            # PDF ページ管理、サムネイルと拡大プレビュー
@@ -151,7 +160,7 @@ YYPDFTools/
 
 - 最新版の Chrome、Edge、Firefox、Safari を推奨します。
 - 大容量または高解像度の PDF はメモリを多く使用します。タブが強制終了する場合は、ページ数を減らすか分割して処理してください。
-- 暗号化 PDF の対応範囲は PDF.js に依存し、一部の暗号化方式はブラウザで解除できません。
+- Worker と .wasm を含むプロジェクト全体を HTTP または HTTPS で配信してください。解除には既知のパスワードと QPDF 対応の暗号化方式が必要です。ZIP 出力は 4 GiB 未満です。
 - ラスタライズ圧縮はスキャン PDF に向いており、テキスト中心の PDF では小さくならない場合があります。
 - HEIC の対応状況は、ブラウザとデコーダーの互換性に依存します。
 - 自動背景削除には WebAssembly 対応のモダンブラウザが必要で、初回利用時に AI モデルをダウンロードします。

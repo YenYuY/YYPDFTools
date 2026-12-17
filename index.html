@@ -33,9 +33,7 @@
     
     <!-- 核心函式庫 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
-    <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/heic-to@1.3.0/dist/iife/heic-to.js"></script>
 
     <script>
@@ -1460,7 +1458,8 @@
                         <select id="fmt-img" class="border dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white rounded px-2 py-2"><option value="jpeg">JPG</option><option value="png">PNG</option></select>
                         <button id="do-img" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 w-full" data-i18n="btn_convert">開始轉換</button>
                     </div>
-                    <div id="prog-img" class="hidden mt-2 text-sm text-blue-600 dark:text-blue-400" data-i18n="processing">處理中...</div>
+                    <div id="prog-img" role="status" aria-live="polite" class="hidden mt-2 text-sm text-blue-600 dark:text-blue-400"></div>
+                    <button type="button" id="cancel-img" class="hidden mt-2 w-full editor-view-button" data-i18n="pdf_cancel">取消處理</button>
                 </div>
             </div>
         </section>
@@ -1662,8 +1661,8 @@
         <!-- 5. PDF 壓縮 -->
         <section id="sec-compress" class="hidden" role="tabpanel" aria-labelledby="btn-tab-compress">
             <div class="text-center mb-6">
-                <h2 class="text-2xl font-bold dark:text-white" data-i18n="title_compress">PDF 壓縮 (重製)</h2>
-                <p class="text-gray-500 dark:text-gray-400" data-i18n="desc_compress">透過將 PDF 轉為圖片再重建來減少檔案大小</p>
+                <h2 class="text-2xl font-bold dark:text-white" data-i18n="title_compress">PDF 壓縮</h2>
+                <p class="text-gray-500 dark:text-gray-400" data-i18n="desc_compress">保留文字與畫質，或調低掃描檔的圖片品質來縮小檔案</p>
             </div>
             <div class="bg-white dark:bg-dark-card rounded-xl shadow p-6 transition-colors">
                 <input type="file" id="file-compress" class="hidden" accept="application/pdf">
@@ -1673,19 +1672,28 @@
                 </div>
                 <div id="ctrl-compress" class="hidden mt-4 pt-4 border-t dark:border-gray-700">
                     <p id="name-compress" class="mb-4 font-bold text-gray-700 dark:text-gray-200"></p>
-                    <div class="bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-200 dark:border-yellow-800 p-3 rounded mb-4 text-sm text-yellow-800 dark:text-yellow-200">
-                        <strong data-i18n="note_title">注意：</strong> <span data-i18n="note_compress">此模式會將所有頁面轉為圖片。文字將無法選取，但可大幅減少掃描檔的大小。</span>
-                    </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" data-i18n="lbl_quality">圖片品質 (越低檔案越小)</label>
-                        <select id="compress-quality" class="w-full border dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white rounded p-2">
-                            <option value="0.5">低畫質 (高壓縮)</option>
-                            <option value="0.7" selected>中畫質 (推薦)</option>
-                            <option value="0.9">高畫質 (輕微壓縮)</option>
-                        </select>
+                    <label for="compress-mode" class="block text-sm font-medium mb-1" data-i18n="compress_mode">壓縮模式</label>
+                    <select id="compress-mode" class="w-full border dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white rounded p-2 mb-4">
+                        <option value="preserve" data-i18n="compress_preserve">保留文字（無損）</option>
+                        <option value="raster" data-i18n="compress_raster">轉成圖片（適合掃描檔）</option>
+                    </select>
+                    <p id="compress-preserve-note" class="mb-4 text-sm text-gray-600 dark:text-gray-300" data-i18n="compress_preserve_note">保留原有文字與向量圖形，不降低圖片畫質。已壓縮的檔案可能無法再縮小。</p>
+                    <div id="compress-raster-options" class="hidden">
+                        <div class="bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-200 dark:border-yellow-800 p-3 rounded mb-4 text-sm text-yellow-800 dark:text-yellow-200">
+                            <strong data-i18n="note_title">注意：</strong> <span data-i18n="note_compress">此模式會將所有頁面轉為圖片。文字將無法選取，但可大幅減少掃描檔的大小。</span>
+                        </div>
+                        <div class="mb-4">
+                            <label for="compress-quality" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" data-i18n="lbl_quality">圖片品質 (越低檔案越小)</label>
+                            <select id="compress-quality" class="w-full border dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white rounded p-2">
+                                <option data-i18n="compress_q5" value="0.5">低畫質 (高壓縮)</option>
+                                <option data-i18n="compress_q7" value="0.7" selected>中畫質 (推薦)</option>
+                                <option data-i18n="compress_q9" value="0.9">高畫質 (輕微壓縮)</option>
+                            </select>
+                        </div>
                     </div>
                     <button id="do-compress" class="w-full bg-green-600 text-white py-3 rounded hover:bg-green-700 font-bold" data-i18n="btn_compress_dl">開始壓縮並下載</button>
-                    <div id="prog-compress" class="hidden mt-2 text-center text-sm text-green-600 dark:text-green-400">0%</div>
+                    <div id="prog-compress" role="status" aria-live="polite" class="hidden mt-2 text-center text-sm text-green-600 dark:text-green-400"></div>
+                    <button type="button" id="cancel-compress" class="hidden mt-2 w-full editor-view-button" data-i18n="pdf_cancel">取消處理</button>
                 </div>
             </div>
         </section>
@@ -1694,12 +1702,12 @@
         <section id="sec-protect" class="hidden" role="tabpanel" aria-labelledby="btn-tab-protect">
             <div class="text-center mb-6">
                 <h2 class="text-2xl font-bold dark:text-white" data-i18n="title_protect">PDF 解鎖</h2>
-                <p class="text-gray-500 dark:text-gray-400" data-i18n="desc_protect">輸入已知密碼，重製為新的無密碼 PDF</p>
+                <p class="text-gray-500 dark:text-gray-400" data-i18n="desc_protect">輸入已知密碼，移除 PDF 的密碼保護</p>
             </div>
             
             <div class="bg-white dark:bg-dark-card rounded-xl shadow p-6 transition-colors">
                     <h3 class="font-bold text-lg mb-4 dark:text-white" data-i18n="subtitle_unlock">移除 PDF 密碼</h3>
-                    <p id="unlock-note" class="text-sm text-gray-500 dark:text-gray-400 mb-4" data-i18n="unlock_note">輸入已知密碼後會重製為新的無密碼 PDF。為了在瀏覽器端完成解鎖，輸出會轉成影像頁面，文字將無法選取。</p>
+                    <p id="unlock-note" class="text-sm text-gray-500 dark:text-gray-400 mb-4" data-i18n="unlock_note">QPDF 會在此裝置上解鎖檔案，保留原有的可選取文字、連結與表單。</p>
                     <input type="file" id="file-unlock" class="hidden" accept="application/pdf">
                     <!-- Drop Zone ID: drop-unlock -->
                     <button id="drop-unlock" onclick="document.getElementById('file-unlock').click()" class="w-full border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-4 text-center hover:bg-gray-50 dark:hover:bg-gray-700 mb-4 transition">
@@ -1710,7 +1718,8 @@
                         <button type="button" id="toggle-pass-unlock" class="px-3 border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600" data-i18n="show_pass">顯示</button>
                     </div>
                     <button id="do-unlock" class="w-full bg-red-600 text-white py-2 rounded hover:bg-red-700" data-i18n="btn_unlock">下載解鎖檔案</button>
-                    <div id="prog-unlock" class="hidden mt-2 text-center text-sm text-gray-600 dark:text-gray-300" data-i18n="processing">處理中...</div>
+                    <div id="prog-unlock" role="status" aria-live="polite" class="hidden mt-2 text-center text-sm text-gray-600 dark:text-gray-300"></div>
+                    <button type="button" id="cancel-unlock" class="hidden mt-2 w-full editor-view-button" data-i18n="pdf_cancel">取消處理</button>
             </div>
         </section>
 
@@ -2350,7 +2359,6 @@
                 tab_compress: "PDF 壓縮",
                 tab_protect: "PDF 解鎖",
                 tab_rotate: "PDF 旋轉",
-                tab_heic: "HEIC 轉 JPG",
                 tab_organize: "PDF 頁面管理",
                 title_organize: "PDF 頁面管理",
                 desc_organize: "預覽每一頁，拖曳調整順序或刪除不需要的頁面",
@@ -2386,6 +2394,7 @@
                 organize_deleted: "已刪除原第 {page} 頁。可按「復原上一步」還原。",
                 organize_undone: "已復原上一步。",
                 organize_reset_done: "已還原全部原始頁面與順序。",
+                tab_heic: "HEIC 轉 JPG",
                 tab_removebg: "圖片去背",
                 tab_video_converter: "影片轉換",
                 tab_video_compressor: "影片壓縮",
@@ -2441,17 +2450,34 @@
                 split_summary_omitted: "；不輸出第 {pages} 頁",
                 btn_split_dl: "分割並下載",
                 // Compress
-                title_compress: "PDF 壓縮 (重製)",
-                desc_compress: "透過將 PDF 轉為圖片再重建來減少檔案大小",
+                title_compress: "PDF 壓縮",
+                desc_compress: "保留文字與畫質，或調低掃描檔的圖片品質來縮小檔案",
+                compress_mode: "壓縮模式",
+                compress_preserve: "保留文字（無損）",
+                compress_raster: "轉成圖片（適合掃描檔）",
+                compress_preserve_note: "保留原有文字與向量圖形，不降低圖片畫質。已壓縮的檔案可能無法再縮小。",
+                compress_q5: "低畫質（高壓縮）",
+                compress_q7: "中畫質（推薦）",
+                compress_q9: "高畫質（輕微壓縮）",
+                compress_unchanged: "無損壓縮未能縮小檔案，請保留原檔。本次未下載新檔。",
+                compress_size: "壓縮完成，{before} → {after} 位元組",
+                pdf_warning: "已下載檔案。QPDF 偵測到文件異常，請檢查輸出內容。",
+                pdf_cancel: "取消處理",
+                err_pdf_invalid: "無法處理此 PDF，請確認文件完整且格式受支援。",
+                err_pdf_locked: "請先使用 PDF 解鎖功能移除密碼。",
+                err_pdf_busy: "已有 PDF 正在處理中，請稍後再試。",
+                err_pdf_memory: "記憶體不足，請減少頁數或分批處理。",
+                err_pdf_worker: "無法載入處理工具，請重新整理並確認瀏覽器支援 Web Worker 和 WebAssembly。",
+                err_pdf_zip_limit: "超過 ZIP 的 4 GiB 或檔案數限制，請分批處理。",
                 note_title: "注意：",
                 note_compress: "此模式會將所有頁面轉為圖片。文字將無法選取，但可大幅減少掃描檔的大小。",
                 lbl_quality: "圖片品質 (越低檔案越小)",
                 btn_compress_dl: "開始壓縮並下載",
                 // Unlock
                 title_protect: "PDF 解鎖",
-                desc_protect: "輸入已知密碼，重製為新的無密碼 PDF",
+                desc_protect: "輸入已知密碼，移除 PDF 的密碼保護",
                 subtitle_unlock: "移除 PDF 密碼",
-                unlock_note: "輸入已知密碼後會重製為新的無密碼 PDF。為了在瀏覽器端完成解鎖，輸出會轉成影像頁面，文字將無法選取。",
+                unlock_note: "QPDF 會在此裝置上解鎖檔案，保留原有的可選取文字、連結與表單。",
                 ph_org_pass: "輸入原始密碼",
                 btn_unlock: "下載解鎖檔案",
                 show_pass: "顯示",
@@ -2691,7 +2717,6 @@
                 err_select_file: "請選擇檔案",
                 err_enter_password: "請輸入密碼",
                 err_password_incorrect: "密碼錯誤或未輸入",
-                err_unlock_unsupported: "此 PDF 目前無法在瀏覽器端解鎖。請確認密碼正確，或使用 Acrobat 另存或列印成新的 PDF 後再處理。",
                 err_not_heic: "不是 HEIC/HEIF 檔案",
                 err_merge_failed: "PDF 合併失敗：{message}",
                 err_convert_failed: "PDF 轉圖片失敗：{message}",
@@ -2725,10 +2750,6 @@
                 tab_compress: "Compress PDF",
                 tab_protect: "Unlock PDF",
                 tab_rotate: "Rotate PDF",
-                tab_heic: "HEIC to JPG",
-                tab_removebg: "Remove Background",
-                tab_video_converter: "Video Converter",
-                tab_video_compressor: "Video Compressor",
                 tab_organize: "Organize PDF",
                 title_organize: "Organize PDF Pages",
                 desc_organize: "Preview pages, drag to reorder, and delete the pages you no longer need",
@@ -2764,6 +2785,10 @@
                 organize_deleted: "Deleted original page {page}. Choose Undo to restore it.",
                 organize_undone: "Last change undone.",
                 organize_reset_done: "All original pages and their order have been restored.",
+                tab_heic: "HEIC to JPG",
+                tab_removebg: "Remove Background",
+                tab_video_converter: "Video Converter",
+                tab_video_compressor: "Video Compressor",
                 tab_video_trimmer: "Video Trimmer",
                 processing: "Processing...",
                 status_done: "Done. Your download has started.",
@@ -2811,16 +2836,33 @@
                 split_summary: "Creates {count} PDF files",
                 split_summary_omitted: "; omits pages {pages}",
                 btn_split_dl: "Split and Download",
-                title_compress: "Compress PDF (Rasterize)",
-                desc_compress: "Reduce file size by converting the PDF into images and rebuilding it",
+                title_compress: "Compress PDF",
+                desc_compress: "Keep text and image quality, or reduce the image quality of scanned pages",
+                compress_mode: "Compression mode",
+                compress_preserve: "Keep text (lossless)",
+                compress_raster: "Convert to images (for scans)",
+                compress_preserve_note: "Retains text and vector graphics without reducing image quality. Already compressed files may not shrink.",
+                compress_q5: "Low quality (smallest)",
+                compress_q7: "Medium quality (recommended)",
+                compress_q9: "High quality (largest)",
+                compress_unchanged: "Lossless compression did not reduce the size. Keep the original. No file was downloaded.",
+                compress_size: "Compression complete. {before} → {after} bytes",
+                pdf_warning: "File downloaded. QPDF reported a warning. Check the output carefully.",
+                pdf_cancel: "Cancel",
+                err_pdf_invalid: "Check that the PDF is complete and supported.",
+                err_pdf_locked: "Use Unlock PDF first.",
+                err_pdf_busy: "Another PDF job is running. Try again when it finishes.",
+                err_pdf_memory: "Not enough memory. Try fewer pages or smaller batches.",
+                err_pdf_worker: "Reload the page and check that Web Workers and WebAssembly are available.",
+                err_pdf_zip_limit: "ZIP size or file count limit exceeded. Split into smaller batches below 4 GiB.",
                 note_title: "Note:",
                 note_compress: "This mode converts all pages into images. Text will no longer be selectable, but it can greatly reduce the size of scanned PDFs.",
                 lbl_quality: "Image Quality (Lower = Smaller)",
                 btn_compress_dl: "Start Compressing and Download",
                 title_protect: "Unlock PDF",
-                desc_protect: "Enter a known password and rebuild a new PDF without a password",
+                desc_protect: "Remove password protection with a known password",
                 subtitle_unlock: "Remove PDF Password",
-                unlock_note: "Enter a known password to rebuild a new PDF without a password. To complete this in the browser, the output is rasterized, so text will no longer be selectable.",
+                unlock_note: "QPDF unlocks the file on this device and keeps existing selectable text, links and forms.",
                 ph_org_pass: "Enter Original Password",
                 btn_unlock: "Download Unlocked File",
                 show_pass: "Show",
@@ -3058,7 +3100,6 @@
                 err_select_file: "Please select a file",
                 err_enter_password: "Please enter a password",
                 err_password_incorrect: "The password is incorrect or missing",
-                err_unlock_unsupported: "This PDF cannot currently be unlocked in the browser. Check the password, or save or print it as a new PDF in Acrobat before trying again.",
                 err_not_heic: "This is not a HEIC/HEIF file",
                 err_merge_failed: "PDF merge failed: {message}",
                 err_convert_failed: "PDF to image failed: {message}",
@@ -3091,13 +3132,6 @@
                 tab_compress: "PDF 圧縮",
                 tab_protect: "PDF 解除",
                 tab_rotate: "PDF 回転",
-                tab_heic: "HEIC JPG 変換",
-                tab_removebg: "画像背景削除",
-                tab_video_converter: "動画変換",
-                tab_video_compressor: "動画圧縮",
-                tab_video_trimmer: "動画トリミング",
-                processing: "処理中...",
-                status_done: "完了しました。ダウンロードを開始しました。",
                 tab_organize: "PDF ページ管理",
                 title_organize: "PDF ページ管理",
                 desc_organize: "各ページをプレビューし、ドラッグで並べ替えたり不要なページを削除できます",
@@ -3133,6 +3167,13 @@
                 organize_deleted: "元の {page} ページを削除しました。「元に戻す」で復元できます。",
                 organize_undone: "前の操作を元に戻しました。",
                 organize_reset_done: "すべての元のページと順序を復元しました。",
+                tab_heic: "HEIC JPG 変換",
+                tab_removebg: "画像背景削除",
+                tab_video_converter: "動画変換",
+                tab_video_compressor: "動画圧縮",
+                tab_video_trimmer: "動画トリミング",
+                processing: "処理中...",
+                status_done: "完了しました。ダウンロードを開始しました。",
                 drop_pdf: "PDF をドラッグ＆ドロップ",
                 select_file: "ファイルを選択またはドラッグ",
                 title_img: "PDF 画像変換",
@@ -3177,16 +3218,33 @@
                 split_summary: "{count} 個の PDF を作成",
                 split_summary_omitted: "；{pages} ページは出力しません",
                 btn_split_dl: "分割ダウンロード",
-                title_compress: "PDF 圧縮 (ラスタライズ)",
-                desc_compress: "PDF を画像に変換して再構築し、ファイルサイズを削減します",
+                title_compress: "PDF 圧縮",
+                desc_compress: "文字と画質を保つか、スキャンしたページの画質を下げて圧縮します",
+                compress_mode: "圧縮モード",
+                compress_preserve: "文字を保持（可逆圧縮）",
+                compress_raster: "画像に変換（スキャン向け）",
+                compress_preserve_note: "文字とベクター図形を保持し、画質を落としません。圧縮済みのファイルは小さくならない場合があります。",
+                compress_q5: "低画質（高圧縮）",
+                compress_q7: "中画質（推奨）",
+                compress_q9: "高画質（低圧縮）",
+                compress_unchanged: "可逆圧縮で小さくならなかったため、ダウンロードは行いません。元のファイルをお使いください。",
+                compress_size: "圧縮完了（{before} → {after} バイト）",
+                pdf_warning: "ダウンロードしました。QPDF から警告が出たため、出力内容をご確認ください。",
+                pdf_cancel: "処理をキャンセル",
+                err_pdf_invalid: "PDF が破損していないか、対応形式かをご確認ください。",
+                err_pdf_locked: "先に PDF の保護を解除してください。",
+                err_pdf_busy: "別の PDF を処理しています。完了後に再度お試しください。",
+                err_pdf_memory: "メモリが不足しています。ページを減らすか分けて処理してください。",
+                err_pdf_worker: "ページを再読み込みし、Web Worker と WebAssembly が利用可能かご確認ください。",
+                err_pdf_zip_limit: "ZIP の容量または件数の上限を超えました。4 GiB 未満に分けてください。",
                 note_title: "注意：",
                 note_compress: "ページ全体が画像化されます。テキスト選択はできませんが、スキャンデータの圧縮に有効です。",
                 lbl_quality: "画質 (低いほど軽量)",
                 btn_compress_dl: "圧縮してダウンロード",
                 title_protect: "PDF 解除",
-                desc_protect: "既知のパスワードを入力し、パスワードなしの新しい PDF を作成します",
+                desc_protect: "既知のパスワードで PDF の保護を解除します",
                 subtitle_unlock: "PDF パスワードを削除",
-                unlock_note: "既知のパスワードを入力すると、パスワードなしの新しい PDF として再作成します。ブラウザ内で完了するため、出力は画像ページになり、文字選択はできません。",
+                unlock_note: "QPDF がこの端末上で保護を解除し、選択できる文字、リンク、フォームを保持します。",
                 ph_org_pass: "元のパスワードを入力",
                 btn_unlock: "解除したファイルをダウンロード",
                 show_pass: "表示",
@@ -3424,7 +3482,6 @@
                 err_select_file: "ファイルを選択してください",
                 err_enter_password: "パスワードを入力してください",
                 err_password_incorrect: "パスワードが正しくないか、入力されていません",
-                err_unlock_unsupported: "この PDF は現在ブラウザ内で解除できません。パスワードを確認するか、Acrobat で別名保存または PDF として印刷してから再度お試しください。",
                 err_not_heic: "HEIC/HEIF ファイルではありません",
                 err_merge_failed: "PDF の結合に失敗しました：{message}",
                 err_convert_failed: "PDF の画像変換に失敗しました：{message}",
@@ -3472,9 +3529,6 @@
         function showError(key, params = {}) {
             notify(t(key, params), 'error');
         }
-        function getErrorMessage(error) {
-            return error && error.message ? error.message : String(error || 'Unknown error');
-        }
         function setBusy(button, busy, labelKey) {
             if (!button) return;
             if (busy) {
@@ -3498,11 +3552,6 @@
         function safeBaseName(file, fallback = 'document') {
             const raw = (file && file.name ? file.name : fallback).replace(/\.[^.]+$/i, '') || fallback;
             return raw.replace(/[\\/:*?"<>|]+/g, '_').trim() || fallback;
-        }
-        function isPasswordError(error) {
-            const name = String(error && error.name ? error.name : '');
-            const message = String(error && error.message ? error.message : '');
-            return name === 'PasswordException' || /password/i.test(message);
         }
         function updatePasswordToggleLabel(btn, input) {
             if(!btn || !input) return;
@@ -3622,6 +3671,7 @@
 
             // 放下檔案
             dropZone.addEventListener('drop', (e) => {
+                if (fileInput.disabled) return;
                 const dt = e.dataTransfer;
                 const files = dt.files;
                 fileInput.files = files; // 將檔案指派給 input
@@ -3634,6 +3684,7 @@
             setupDragDrop('drop-img', 'file-img');
             setupDragDrop('drop-img2pdf', 'file-img2pdf');
             setupDragDrop('drop-merge', 'file-merge');
+            setupDragDrop('drop-organize', 'file-organize');
             setupDragDrop('drop-split', 'file-split');
             setupDragDrop('drop-compress', 'file-compress');
             setupDragDrop('drop-unlock', 'file-unlock');
@@ -3644,377 +3695,9 @@
             setupDragDrop('drop-video-converter', 'file-video-converter');
             setupDragDrop('drop-video-compressor', 'file-video-compressor');
             setupDragDrop('drop-video-trimmer', 'file-video-trimmer');
-            setupDragDrop('drop-organize', 'file-organize');
         });
 
         // ================= 功能邏輯 =================
-
-        // 1. PDF 轉圖片
-        let pdfImgFile = null;
-        document.getElementById('file-img').addEventListener('change', e => {
-            if(e.target.files[0]) {
-                pdfImgFile = e.target.files[0];
-                document.getElementById('name-img').textContent = pdfImgFile.name;
-                document.getElementById('ctrl-img').classList.remove('hidden');
-            }
-        });
-        document.getElementById('do-img').addEventListener('click', async () => {
-            if(!pdfImgFile) return;
-            const btn = document.getElementById('do-img');
-            const prog = document.getElementById('prog-img');
-            setBusy(btn, true);
-            prog.classList.remove('hidden');
-            try {
-                const pdf = await pdfjsLib.getDocument(await pdfImgFile.arrayBuffer()).promise;
-                const zip = new JSZip();
-                const fmt = document.getElementById('fmt-img').value;
-                for(let i=1; i<=pdf.numPages; i++){
-                    const page = await pdf.getPage(i);
-                    const viewport = page.getViewport({scale:2});
-                    const canvas = document.createElement('canvas');
-                    canvas.width = viewport.width; canvas.height = viewport.height;
-                    await page.render({canvasContext:canvas.getContext('2d'), viewport}).promise;
-                    const blob = await canvasToBlob(canvas, `image/${fmt}`, 0.8);
-                    zip.file(`page_${i}.${fmt==='jpeg'?'jpg':'png'}`, blob);
-                    prog.textContent = `${Math.round(i/pdf.numPages*100)}%`;
-                }
-                saveAs(await zip.generateAsync({type:"blob"}), `${pdfImgFile.name}_images.zip`);
-                notify(t('status_done'), 'success');
-            } catch(e){ showError('err_convert_failed', { message: getErrorMessage(e) }); }
-            finally { setBusy(btn, false, 'btn_convert'); prog.classList.add('hidden'); }
-        });
-
-        async function imageFileToCanvas(file) {
-            if (window.createImageBitmap) {
-                try {
-                    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-                    const canvas = document.createElement('canvas');
-                    canvas.width = bitmap.width;
-                    canvas.height = bitmap.height;
-                    canvas.getContext('2d').drawImage(bitmap, 0, 0);
-                    bitmap.close?.();
-                    return canvas;
-                } catch (error) {
-                    // Fall back to HTMLImageElement decoding below.
-                }
-            }
-
-            const image = await new Promise((resolve, reject) => {
-                const url = URL.createObjectURL(file);
-                const img = new Image();
-                img.onload = () => {
-                    URL.revokeObjectURL(url);
-                    resolve(img);
-                };
-                img.onerror = () => {
-                    URL.revokeObjectURL(url);
-                    reject(new Error(t('err_img_decode_failed')));
-                };
-                img.src = url;
-            });
-
-            const canvas = document.createElement('canvas');
-            canvas.width = image.naturalWidth;
-            canvas.height = image.naturalHeight;
-            canvas.getContext('2d').drawImage(image, 0, 0);
-            return canvas;
-        }
-
-        async function embedImageFileAtOriginalSize(pdfDoc, file) {
-            const canvas = await imageFileToCanvas(file);
-            const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-            const blob = await canvasToBlob(canvas, outputType, 0.95);
-            const bytes = await blob.arrayBuffer();
-            const embeddedImage = outputType === 'image/png'
-                ? await pdfDoc.embedPng(bytes)
-                : await pdfDoc.embedJpg(bytes);
-            const dimensions = { image: embeddedImage, width: canvas.width, height: canvas.height };
-            canvas.width = 0;
-            canvas.height = 0;
-            return dimensions;
-        }
-
-        // 2. 圖片 轉 PDF
-        let img2pdfFiles = [];
-        document.getElementById('file-img2pdf').addEventListener('change', e => {
-            if(e.target.files.length > 0){
-                img2pdfFiles = Array.from(e.target.files);
-                const list = document.getElementById('list-img2pdf');
-                list.innerHTML = '';
-                img2pdfFiles.forEach(f => {
-                    const li = document.createElement('li');
-                    li.textContent = f.name;
-                    list.appendChild(li);
-                });
-                document.getElementById('ctrl-img2pdf').classList.remove('hidden');
-            }
-        });
-        document.getElementById('do-img2pdf').addEventListener('click', async () => {
-            if(img2pdfFiles.length === 0) return;
-            const btn = document.getElementById('do-img2pdf');
-            const prog = document.getElementById('prog-img2pdf');
-            setBusy(btn, true);
-            prog.classList.remove('hidden');
-
-            try {
-                const { PDFDocument } = PDFLib;
-                const pdfDoc = await PDFDocument.create();
-                
-                for(let i=0; i<img2pdfFiles.length; i++){
-                    const file = img2pdfFiles[i];
-                    if(file.type !== 'image/jpeg' && file.type !== 'image/png') continue;
-                    const originalSizeImage = await embedImageFileAtOriginalSize(pdfDoc, file);
-
-                    const page = pdfDoc.addPage([originalSizeImage.width, originalSizeImage.height]);
-                    page.drawImage(originalSizeImage.image, {
-                        x: 0,
-                        y: 0,
-                        width: originalSizeImage.width,
-                        height: originalSizeImage.height
-                    });
-                    
-                    prog.textContent = t('processing_count', { current: i + 1, total: img2pdfFiles.length });
-                }
-                
-                const pdfBytes = await pdfDoc.save();
-                saveAs(new Blob([pdfBytes], {type:'application/pdf'}), 'images_combined.pdf');
-                notify(t('status_done'), 'success');
-
-            } catch(e){ showError('err_img2pdf_failed', { message: getErrorMessage(e) }); }
-            finally { setBusy(btn, false, 'btn_img2pdf_dl'); prog.classList.add('hidden'); }
-        });
-
-        // 3. PDF 合併 (含拖曳排序)
-        let mergeFiles = [];
-        const mergeContainer = document.getElementById('merge-container');
-        const listMerge = document.getElementById('list-merge');
-
-        document.getElementById('file-merge').addEventListener('change', e => {
-            if(e.target.files.length) {
-                mergeFiles = [...mergeFiles, ...Array.from(e.target.files)];
-                renderMergeList();
-            }
-        });
-
-        function renderMergeList() {
-            if (mergeFiles.length > 0) mergeContainer.classList.remove('hidden');
-            else mergeContainer.classList.add('hidden');
-
-            listMerge.innerHTML = '';
-            mergeFiles.forEach((file, index) => {
-                const li = document.createElement('li');
-                li.className = 'flex justify-between items-center bg-gray-50 dark:bg-gray-700 p-3 rounded border dark:border-gray-600 cursor-move select-none transition-colors';
-                li.draggable = true;
-                li.dataset.index = index;
-                
-                const itemWrap = document.createElement('div');
-                itemWrap.className = 'flex items-center gap-2 overflow-hidden';
-
-                const dragHandle = document.createElement('span');
-                dragHandle.className = 'text-gray-400 dark:text-gray-500';
-                dragHandle.textContent = '☰';
-
-                const name = document.createElement('span');
-                name.className = 'truncate text-sm font-medium text-gray-700 dark:text-gray-200';
-                name.textContent = `${index + 1}. ${file.name}`;
-
-                const removeBtn = document.createElement('button');
-                removeBtn.type = 'button';
-                removeBtn.className = 'text-red-500 hover:text-red-700 dark:hover:text-red-400 font-bold px-2';
-                removeBtn.textContent = '✕';
-                removeBtn.addEventListener('click', () => window.removeMerge(index));
-
-                itemWrap.appendChild(dragHandle);
-                itemWrap.appendChild(name);
-                li.appendChild(itemWrap);
-                li.appendChild(removeBtn);
-                
-                li.addEventListener('dragstart', handleDragStart);
-                li.addEventListener('dragend', handleDragEnd);
-                li.addEventListener('dragover', handleDragOver);
-                li.addEventListener('drop', handleDrop);
-                li.addEventListener('dragenter', handleDragEnter);
-                li.addEventListener('dragleave', handleDragLeave);
-
-                listMerge.appendChild(li);
-            });
-        }
-
-        window.removeMerge = (i) => {
-            mergeFiles.splice(i, 1);
-            renderMergeList();
-        };
-
-        let dragSrcIndex = null;
-        function handleDragStart(e) {
-            this.classList.add('dragging');
-            dragSrcIndex = Number(this.dataset.index);
-            e.dataTransfer.effectAllowed = 'move';
-        }
-        function handleDragEnd() {
-            this.classList.remove('dragging');
-        }
-        function handleDragOver(e) {
-            if (e.preventDefault) e.preventDefault();
-            return false;
-        }
-        function handleDragEnter(e) { this.classList.add('drag-over'); }
-        function handleDragLeave(e) { this.classList.remove('drag-over'); }
-        function handleDrop(e) {
-            e.stopPropagation();
-            this.classList.remove('drag-over');
-            const dragTargetIndex = Number(this.dataset.index);
-            if (dragSrcIndex !== dragTargetIndex) {
-                const item = mergeFiles[dragSrcIndex];
-                mergeFiles.splice(dragSrcIndex, 1);
-                mergeFiles.splice(dragTargetIndex, 0, item);
-                renderMergeList();
-            }
-            return false;
-        }
-
-        document.getElementById('do-merge').addEventListener('click', async () => {
-            if(mergeFiles.length < 2) return showError('err_select_at_least_two_pdfs');
-            const btn = document.getElementById('do-merge');
-            setBusy(btn, true);
-            try {
-                const { PDFDocument } = PDFLib;
-                const merged = await PDFDocument.create();
-                for (let file of mergeFiles) {
-                    const src = await PDFDocument.load(await file.arrayBuffer());
-                    const pages = await merged.copyPages(src, src.getPageIndices());
-                    pages.forEach(p => merged.addPage(p));
-                }
-                saveAs(new Blob([await merged.save()], {type:'application/pdf'}), 'merged.pdf');
-                notify(t('status_done'), 'success');
-            } catch(e) { showError('err_merge_failed', { message: getErrorMessage(e) }); }
-            finally { setBusy(btn, false, 'btn_merge_dl'); }
-        });
-
-        // PDF splitting is implemented in pdf-split.js so its range logic can be tested independently.
-
-        // 5. Compress
-        let compressFile = null;
-        document.getElementById('file-compress').addEventListener('change', e => {
-            if(e.target.files[0]){
-                compressFile = e.target.files[0];
-                document.getElementById('name-compress').textContent = compressFile.name;
-                document.getElementById('ctrl-compress').classList.remove('hidden');
-            }
-        });
-        document.getElementById('do-compress').addEventListener('click', async () => {
-            if(!compressFile) return;
-            const btn = document.getElementById('do-compress');
-            const prog = document.getElementById('prog-compress');
-            const quality = parseFloat(document.getElementById('compress-quality').value);
-            
-            setBusy(btn, true);
-            prog.classList.remove('hidden');
-
-            try {
-                const pdfData = await compressFile.arrayBuffer();
-                const loadingTask = pdfjsLib.getDocument(pdfData);
-                const pdf = await loadingTask.promise;
-                const { PDFDocument } = PDFLib;
-                const newPdf = await PDFDocument.create();
-
-                for(let i=1; i<=pdf.numPages; i++){
-                    const page = await pdf.getPage(i);
-                    const scale = 1.5; 
-                    const viewport = page.getViewport({scale: scale});
-                    const canvas = document.createElement('canvas');
-                    canvas.width = viewport.width; canvas.height = viewport.height;
-                    
-                    await page.render({canvasContext: canvas.getContext('2d'), viewport}).promise;
-                    
-                    const imgBlob = await canvasToBlob(canvas, 'image/jpeg', quality);
-                    const imgBytes = await imgBlob.arrayBuffer();
-                    
-                    const jpgImage = await newPdf.embedJpg(imgBytes);
-                    const newPage = newPdf.addPage([viewport.width/scale, viewport.height/scale]);
-                    newPage.drawImage(jpgImage, {
-                        x: 0, y: 0,
-                        width: viewport.width/scale,
-                        height: viewport.height/scale
-                    });
-                    
-                    prog.textContent = t('progress_page', { current: i, total: pdf.numPages });
-                }
-                
-                const pdfBytes = await newPdf.save();
-                saveAs(new Blob([pdfBytes], {type: 'application/pdf'}), `compressed_${compressFile.name}`);
-                notify(t('status_done'), 'success');
-
-            } catch(e){ showError('err_compress_failed', { message: getErrorMessage(e) }); }
-            finally { setBusy(btn, false, 'btn_compress_dl'); prog.classList.add('hidden'); }
-        });
-
-        async function renderPdfProxyToPdfBytes(pdf, { progressEl, scale = 2, quality = 0.92 } = {}) {
-            const { PDFDocument } = PDFLib;
-            const newPdf = await PDFDocument.create();
-
-            for (let i = 1; i <= pdf.numPages; i++) {
-                const page = await pdf.getPage(i);
-                const viewport = page.getViewport({ scale });
-                const canvas = document.createElement('canvas');
-                canvas.width = Math.ceil(viewport.width);
-                canvas.height = Math.ceil(viewport.height);
-                const context = canvas.getContext('2d', { alpha: false });
-
-                await page.render({ canvasContext: context, viewport, background: 'white' }).promise;
-                const imgBlob = await canvasToBlob(canvas, 'image/jpeg', quality);
-                const imgBytes = await imgBlob.arrayBuffer();
-                const jpgImage = await newPdf.embedJpg(imgBytes);
-                const newPage = newPdf.addPage([viewport.width / scale, viewport.height / scale]);
-                newPage.drawImage(jpgImage, {
-                    x: 0,
-                    y: 0,
-                    width: viewport.width / scale,
-                    height: viewport.height / scale
-                });
-
-                canvas.width = 0;
-                canvas.height = 0;
-                if (progressEl) progressEl.textContent = t('progress_page', { current: i, total: pdf.numPages });
-            }
-
-            return newPdf.save();
-        }
-
-        // 6. Unlock
-        let unlockFile = null;
-        document.getElementById('file-unlock').addEventListener('change', e => {
-            if(e.target.files[0]) {
-                unlockFile = e.target.files[0];
-                const nameEl = document.getElementById('name-unlock');
-                nameEl.textContent = unlockFile.name;
-                nameEl.dataset.dynamicText = 'true';
-            }
-        });
-        document.getElementById('do-unlock').addEventListener('click', async () => {
-            if(!unlockFile) return showError('err_select_file');
-            const pwd = document.getElementById('pass-unlock').value;
-            if(!pwd) return showError('err_enter_password');
-            const btn = document.getElementById('do-unlock');
-            const prog = document.getElementById('prog-unlock');
-            setBusy(btn, true);
-            prog.classList.remove('hidden');
-            prog.textContent = t('processing');
-            try {
-                const arr = await unlockFile.arrayBuffer();
-                const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arr), password: pwd });
-                const pdf = await loadingTask.promise;
-                const pdfBytes = await renderPdfProxyToPdfBytes(pdf, { progressEl: prog });
-                saveAs(new Blob([pdfBytes], {type:'application/pdf'}), `unlocked_${safeBaseName(unlockFile, 'pdf')}.pdf`);
-                notify(t('status_done'), 'success');
-            } catch(e){
-                if (isPasswordError(e)) showError('err_password_incorrect');
-                else showError('err_unlock_failed', { message: getErrorMessage(e) });
-            } finally {
-                setBusy(btn, false, 'btn_unlock');
-                prog.classList.add('hidden');
-            }
-        });
 
         // 8. HEIC
         let currentHeicPreviewUrl = null;
@@ -4087,14 +3770,6 @@
 
         window.YYYTools = { t, notify, safeBaseName };
     </script>
-    <script type="module" src="pdf-split.js?v=20260820-1"></script>
-    <script type="module" src="pdf-rotate.js?v=20261021-1"></script>
-    <script type="module" src="pdf-watermark.js?v=20261006-3"></script>
-    <script type="module" src="background-removal.js?v=20261005-2"></script>
-    <script type="module" src="editor-focus.js?v=20261006-2"></script>
-    <script type="module" src="video-tools.js"></script>
-</body>
-</html>
     <dialog id="organize-dialog" class="organize-dialog" aria-labelledby="organize-dialog-title">
         <header>
             <h3 id="organize-dialog-title" data-i18n="organize_preview_title">頁面預覽</h3>
@@ -4115,4 +3790,13 @@
             <button type="button" id="organize-dialog-delete" class="editor-view-button organize-danger" data-i18n="organize_delete">刪除此頁</button>
         </div>
     </dialog>
-    <script type="module" src="pdf-organize.js?v=20261110-1"></script>
+    <script type="module" src="pdf-tools.js"></script>
+    <script type="module" src="pdf-organize.js?v=20261217-1"></script>
+    <script type="module" src="pdf-split.js?v=20261217-1"></script>
+    <script type="module" src="pdf-rotate.js?v=20261217-1"></script>
+    <script type="module" src="pdf-watermark.js?v=20261217-1"></script>
+    <script type="module" src="background-removal.js?v=20261005-2"></script>
+    <script type="module" src="editor-focus.js?v=20261006-2"></script>
+    <script type="module" src="video-tools.js"></script>
+</body>
+</html>

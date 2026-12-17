@@ -1,7 +1,6 @@
+import { openPdf, runPdfJob, pdfError } from './pdf-jobs.js';
 import {
     validateWatermarkOptions,
-    watermarkPageGeometry,
-    watermarkOverlayPlacement,
     drawWatermarkOverlay
 } from './pdf-watermark-core.js?v=20261006-3';
 import {
@@ -31,8 +30,6 @@ const zoomValue = byId('watermark-zoom-value');
 const fitButton = byId('watermark-fit');
 
 let file = null;
-let sourceBytes = null;
-let sourceDocument = null;
 let previewDocument = null;
 let loadingTask = null;
 let renderTask = null;
@@ -67,9 +64,8 @@ function clearResult() {
     byId('watermark-result-link').removeAttribute('href');
 }
 
-function downloadResult(bytes, filename) {
+function downloadResult(blob, filename) {
     clearResult();
-    const blob = new Blob([bytes], { type: 'application/pdf' });
     resultUrl = URL.createObjectURL(blob);
     const link = byId('watermark-result-link');
     link.href = resultUrl;
@@ -79,7 +75,7 @@ function downloadResult(bytes, filename) {
 }
 
 function pageCount() {
-    return sourceDocument?.getPageCount() || 0;
+    return previewDocument?.numPages || 0;
 }
 
 function readSettings() {
@@ -124,14 +120,13 @@ function stageSize() {
     };
 }
 
-function applyPreviewView() {
-    const ready = !!sourceDocument && !!previewBase;
+function applyPreviewView(geometry = previewBase?.geometry) {
+    const ready = !!previewDocument && !!previewBase;
     zoomValue.textContent = `${Math.round(view.zoom * 100)}%`;
     zoomOut.disabled = busy || !ready || view.zoom <= 0.5;
     zoomIn.disabled = busy || !ready || view.zoom >= 8;
     fitButton.disabled = busy || !ready;
-    if (!sourceDocument) return;
-    const geometry = watermarkPageGeometry(sourceDocument.getPage(previewPage - 1));
+    if (!previewDocument || !geometry) return;
     const size = stageSize();
     fittedView = calculateFittedCanvasSize(geometry.displayWidth, geometry.displayHeight,
         size.width, size.height, 12, true);
@@ -151,7 +146,7 @@ function resetPreviewView() {
 }
 
 function changeZoom(nextZoom, anchorX = 0, anchorY = 0) {
-    if (busy || !sourceDocument || draft) return;
+    if (busy || !previewDocument || draft) return;
     const zoom = Math.min(8, Math.max(0.5, nextZoom));
     if (!Number.isFinite(zoom) || zoom === view.zoom) return;
     view = zoomCanvasView(view, zoom, anchorX, anchorY);
@@ -190,7 +185,7 @@ function refreshControls() {
     byId('watermark-spacing-field').classList.toggle('hidden', !repeat);
     byId('watermark-page-range-field').classList.toggle('hidden', byId('watermark-page-mode').value !== 'custom');
 
-    const validation = sourceDocument ? readSettings() : null;
+    const validation = previewDocument ? readSettings() : null;
     byId('watermark-validation').textContent = validation ? validationMessage(validation) : '';
     byId('watermark-text').setAttribute('aria-invalid', String(validation?.error === 'text'));
     byId('watermark-page-range').setAttribute('aria-invalid', String(validation?.error === 'pages'));
@@ -199,7 +194,7 @@ function refreshControls() {
         : (totalMarks() ? 'btn_watermark_redacted_dl' : 'btn_watermark_dl'));
     previous.disabled = busy || !file || previewPage <= 1;
     next.disabled = busy || !file || previewPage >= pageCount();
-    if (sourceDocument) {
+    if (previewDocument) {
         byId('watermark-page-count').textContent = t('watermark_page_count', { count: pageCount() });
         byId('watermark-preview-page').textContent = t('watermark_preview_page', {
             current: previewPage, total: pageCount()
@@ -230,6 +225,13 @@ function schedulePreview(delay = 120) {
     previewTimer = window.setTimeout(renderPreview, delay);
 }
 
+function releaseRaster() {
+    renderTask?.cancel();
+    renderTask = null;
+    rasterCache?.promise.then(({ raster }) => { raster.width = raster.height = 0; }, () => {});
+    rasterCache = null;
+}
+
 async function pageRaster(document, pageNumber, revision) {
     const page = await document.getPage(pageNumber);
     // A zoom or navigation change can overtake PDF.js while it retrieves a page.
@@ -238,6 +240,8 @@ async function pageRaster(document, pageNumber, revision) {
         throw new Error('Obsolete preview');
     }
     const natural = page.getViewport({ scale: 1 });
+    const geometry = { displayWidth: natural.width, displayHeight: natural.height };
+    applyPreviewView(geometry);
     const density = Math.max(1, Number(window.devicePixelRatio) || 1);
     const requestedScale = Math.max(0.01,
         fittedView.width * view.zoom * density / natural.width,
@@ -247,7 +251,7 @@ async function pageRaster(document, pageNumber, revision) {
         rasterCache.width >= dimensions.width && rasterCache.height >= dimensions.height) {
         return rasterCache.promise;
     }
-    renderTask?.cancel();
+    releaseRaster();
     const entry = { document, pageNumber, width: dimensions.width, height: dimensions.height, promise: null };
     rasterCache = entry;
     entry.promise = (async () => {
@@ -260,7 +264,10 @@ async function pageRaster(document, pageNumber, revision) {
         renderTask = task;
         try {
             await task.promise;
-            return raster;
+            return { raster, geometry };
+        } catch (error) {
+            raster.width = raster.height = 0;
+            throw error;
         } finally {
             if (renderTask === task) renderTask = null;
             page.cleanup();
@@ -270,7 +277,7 @@ async function pageRaster(document, pageNumber, revision) {
 }
 
 async function renderPreview() {
-    if (!previewDocument || !sourceDocument) return;
+    if (!previewDocument) return;
     const revision = ++previewRevision;
     const document = previewDocument;
     const pageNumber = previewPage;
@@ -280,14 +287,13 @@ async function renderPreview() {
     status.textContent = t('watermark_preview_loading');
     if (!previewBase || previewBase.pageNumber !== pageNumber) canvas.classList.add('hidden');
     try {
-        const raster = await pageRaster(document, pageNumber, revision);
+        const { raster, geometry } = await pageRaster(document, pageNumber, revision);
         if (revision !== previewRevision || document !== previewDocument) return;
         const base = window.document.createElement('canvas');
         base.width = raster.width;
         base.height = raster.height;
         const context = base.getContext('2d');
         context.drawImage(raster, 0, 0);
-        const geometry = watermarkPageGeometry(sourceDocument.getPage(pageNumber - 1));
         const selected = validation.valid && validation.pageIndices.includes(pageNumber - 1);
         if (selected) {
             const overlay = window.document.createElement('canvas');
@@ -304,7 +310,7 @@ async function renderPreview() {
             : (selected ? '' : t('watermark_preview_unmarked'));
     } catch (error) {
         if (revision !== previewRevision || document !== previewDocument) return;
-        rasterCache = null;
+        releaseRaster();
         status.textContent = t('watermark_preview_failed');
     } finally {
         if (revision === previewRevision) {
@@ -321,13 +327,11 @@ async function clearDocument() {
     previewBase = null;
     previewRevision += 1;
     window.clearTimeout(previewTimer);
-    renderTask?.cancel();
-    renderTask = null;
-    rasterCache = null;
+    releaseRaster();
     const previousLoading = loadingTask;
     loadingTask = null;
     previewDocument = null;
-    file = sourceBytes = sourceDocument = null;
+    file = null;
     previewPage = 1;
     resetPreviewView();
     progress = null;
@@ -346,15 +350,10 @@ input.addEventListener('change', async event => {
     setBusy(true);
     try {
         await clearDocument();
-        const bytes = new Uint8Array(await nextFile.arrayBuffer());
-        // PDF.js transfers its buffer to a worker; retain an independent source.
-        const pdf = await window.PDFLib.PDFDocument.load(bytes);
-        if (!pdf.getPageCount()) throw new Error('PDF contains no pages');
-        loadingTask = window.pdfjsLib.getDocument({ data: bytes.slice() });
+        loadingTask = await openPdf(nextFile);
         const preview = await loadingTask.promise;
+        if (!preview.numPages) throw new Error('PDF contains no pages');
         file = nextFile;
-        sourceBytes = bytes;
-        sourceDocument = pdf;
         previewDocument = preview;
         resetPreviewView();
         byId('name-watermark').textContent = file.name;
@@ -540,7 +539,7 @@ next.addEventListener('click', () => {
 zoomOut.addEventListener('click', () => changeZoom(view.zoom - 0.25));
 zoomIn.addEventListener('click', () => changeZoom(view.zoom + 0.25));
 fitButton.addEventListener('click', () => {
-    if (busy || !sourceDocument) return;
+    if (busy || !previewDocument) return;
     cancelDraft();
     resetPreviewView();
     schedulePreview(0);
@@ -594,7 +593,7 @@ stage.addEventListener('wheel', event => {
 }, { passive: false });
 
 function refreshViewportSize() {
-    if (!sourceDocument) return;
+    if (!previewDocument) return;
     applyPreviewView();
     schedulePreview(80);
 }
@@ -605,81 +604,77 @@ if (typeof ResizeObserver === 'function') {
 }
 window.addEventListener('resize', refreshViewportSize);
 
-function pngBytes(overlay) {
-    return new Promise((resolve, reject) => {
-        overlay.toBlob(async blob => {
-            try {
-                if (!blob) throw new Error('Unable to create watermark image');
-                resolve(new Uint8Array(await blob.arrayBuffer()));
-            } catch (error) {
-                reject(error);
-            }
-        }, 'image/png');
-    });
+function updateExportProgress(percent) {
+    progress.current = Math.round(progress.total * percent / 100);
+    byId('prog-watermark').textContent = t(progress.key, progress);
 }
 
 async function exportRedactedPdf(validation) {
-    // Build a new document containing only rendered pixels. Copying source pages
-    // would retain the sensitive text, annotations, attachments or hidden content.
-    const pdf = await window.PDFLib.PDFDocument.create();
-    // Use a separate PDF.js document so preview cleanup/cancellation cannot
-    // interrupt an export render and produce a partially drawn page.
-    const loading = window.pdfjsLib.getDocument({ data: sourceBytes.slice() });
+    // Keep preview cancellation independent of the export render. Only opaque
+    // pixels cross into the output worker, never the original file or layers.
+    const loading = await openPdf(file);
     try {
-        const exportDocument = await loading.promise;
+        const pdf = await loading.promise;
         const watermarkedPages = new Set(validation.pageIndices);
-        for (let pageNumber = 1; pageNumber <= pageCount(); pageNumber += 1) {
-            const page = await exportDocument.getPage(pageNumber);
-            const viewport = page.getViewport({ scale: 1 });
-            // PDF.js 3.x exposes UserUnit separately from viewport coordinates.
-            const userUnit = Number.isFinite(page.userUnit) && page.userUnit > 0 ? page.userUnit : 1;
-            const dimensions = chooseRedactionRasterSize(viewport.width * userUnit, viewport.height * userUnit);
-            const raster = window.document.createElement('canvas');
-            raster.width = dimensions.width;
-            raster.height = dimensions.height;
-            const geometry = watermarkPageGeometry(sourceDocument.getPage(pageNumber - 1));
-            try {
-                await page.render({
-                    canvasContext: raster.getContext('2d'), viewport,
-                    transform: [raster.width / viewport.width, 0, 0, raster.height / viewport.height, 0, 0],
-                    background: 'rgb(255, 255, 255)'
-                }).promise;
-                if (watermarkedPages.has(pageNumber - 1)) {
-                    const overlay = window.document.createElement('canvas');
-                    drawWatermarkOverlay(overlay, geometry.displayWidth, geometry.displayHeight, validation.options);
-                    const context = raster.getContext('2d');
-                    context.save();
-                    context.setTransform(1, 0, 0, 1, 0, 0);
-                    context.globalAlpha = 1;
-                    context.drawImage(overlay, 0, 0, raster.width, raster.height);
-                    context.restore();
-                    overlay.width = overlay.height = 0;
+        const { blob } = await runPdfJob({ kind: 'redact', count: pageCount() }, {
+            progress: updateExportProgress,
+            async getPage(pageNumber) {
+                const page = await pdf.getPage(pageNumber);
+                const raster = window.document.createElement('canvas');
+                try {
+                    const viewport = page.getViewport({ scale: 1 });
+                    const width = viewport.width * (page.userUnit || 1);
+                    const height = viewport.height * (page.userUnit || 1);
+                    const size = chooseRedactionRasterSize(width, height);
+                    raster.width = size.width;
+                    raster.height = size.height;
+                    const context = raster.getContext('2d', { alpha: false });
+                    await page.render({
+                        canvasContext: context, viewport,
+                        transform: [size.width / viewport.width, 0, 0, size.height / viewport.height, 0, 0],
+                        background: 'white'
+                    }).promise;
+                    if (watermarkedPages.has(pageNumber - 1)) {
+                        const overlay = window.document.createElement('canvas');
+                        try {
+                            drawWatermarkOverlay(overlay, viewport.width, viewport.height, validation.options);
+                            context.setTransform(1, 0, 0, 1, 0, 0);
+                            context.globalAlpha = 1;
+                            context.drawImage(overlay, 0, 0, size.width, size.height);
+                        } finally { overlay.width = overlay.height = 0; }
+                    }
+                    // Always apply masks last, including pages excluded from the watermark.
+                    drawRedactions(raster, redactions.get(pageNumber) || [], viewport.width, viewport.height);
+                    const pixels = context.getImageData(0, 0, size.width, size.height).data;
+                    return { pixels, width, height, pixelWidth: size.width, pixelHeight: size.height };
+                } finally {
+                    raster.width = raster.height = 0;
+                    page.cleanup();
                 }
-                // Masks are applied last and at full opacity, including on pages
-                // excluded from the watermark's selected-page range.
-                drawRedactions(raster, redactions.get(pageNumber) || [],
-                    geometry.displayWidth, geometry.displayHeight);
-                const image = await pdf.embedPng(await pngBytes(raster));
-                const width = geometry.displayWidth * userUnit;
-                const height = geometry.displayHeight * userUnit;
-                const outputPage = pdf.addPage([width, height]);
-                outputPage.drawImage(image, { x: 0, y: 0, width, height });
-            } finally {
-                raster.width = raster.height = 0;
-                page.cleanup();
             }
-            progress.current = pageNumber;
-            byId('prog-watermark').textContent = t(progress.key, progress);
-            await new Promise(resolve => window.setTimeout(resolve, 0));
-        }
-        return await pdf.save({ updateFieldAppearances: false });
+        });
+        return blob;
     } finally {
         await loading.destroy().catch(() => {});
     }
 }
 
+async function exportWatermark(validation) {
+    const { blob } = await runPdfJob({ kind: 'watermark', file, indices: validation.pageIndices }, {
+        progress: updateExportProgress,
+        async getPage(number, { displayWidth, displayHeight }) {
+            const overlay = window.document.createElement('canvas');
+            try {
+                drawWatermarkOverlay(overlay, displayWidth, displayHeight, validation.options);
+                return { blob: await window.canvasToBlob(overlay, 'image/png') };
+            } finally { overlay.width = overlay.height = 0; }
+        }
+    });
+    return blob;
+}
+
 button.addEventListener('click', async () => {
-    if (busy || !file || !sourceBytes) return;
+    if (busy || !file || !previewDocument) return;
     const validation = readSettings();
     if (!validation.valid) {
         reportError(`err_watermark_${validation.error}`, { total: pageCount() });
@@ -695,48 +690,14 @@ button.addEventListener('click', async () => {
     byId('prog-watermark').classList.remove('hidden');
     try {
         await window.document.fonts?.ready;
-        if (redacted) {
-            const bytes = await exportRedactedPdf(validation);
-            downloadResult(bytes,
-                `${window.YYYTools.safeBaseName(file)}_watermarked_redacted.pdf`);
-            window.YYYTools.notify(t('status_done'), 'success');
-            return;
-        }
-        // Reload the original for every export so repeated downloads never stack stamps.
-        const pdf = await window.PDFLib.PDFDocument.load(sourceBytes);
-        const images = new Map();
-        for (const pageIndex of validation.pageIndices) {
-            const page = pdf.getPage(pageIndex);
-            const geometry = watermarkPageGeometry(page);
-            const key = `${geometry.displayWidth},${geometry.displayHeight}`;
-            let image = images.get(key);
-            if (!image) {
-                const overlay = window.document.createElement('canvas');
-                drawWatermarkOverlay(overlay, geometry.displayWidth, geometry.displayHeight, validation.options);
-                try {
-                    image = await pdf.embedPng(await pngBytes(overlay));
-                    images.set(key, image);
-                } finally {
-                    overlay.width = overlay.height = 0;
-                }
-            }
-            const placement = watermarkOverlayPlacement(geometry);
-            page.drawImage(image, {
-                x: placement.x, y: placement.y,
-                width: placement.width, height: placement.height,
-                rotate: window.PDFLib.degrees(placement.angle)
-            });
-            progress.current += 1;
-            byId('prog-watermark').textContent = t(progress.key, progress);
-            await new Promise(resolve => window.setTimeout(resolve, 0));
-        }
-        const bytes = await pdf.save({ updateFieldAppearances: false });
-        downloadResult(bytes,
-            `${window.YYYTools.safeBaseName(file)}_watermarked.pdf`);
+        const blob = redacted ? await exportRedactedPdf(validation) : await exportWatermark(validation);
+        const suffix = redacted ? '_watermarked_redacted.pdf' : '_watermarked.pdf';
+        downloadResult(blob, window.YYYTools.safeBaseName(file) + suffix);
         window.YYYTools.notify(t('status_done'), 'success');
     } catch (error) {
-        const message = String(error?.message || error).slice(0, 200);
-        reportError(redacted ? 'err_watermark_redact_render' : 'err_watermark_failed', { message });
+        const message = pdfError(error).slice(0, 200);
+        if (redacted && !error?.code) reportError('err_watermark_redact_render');
+        else reportError('err_watermark_failed', { message });
     } finally {
         exporting = false;
         progress = null;

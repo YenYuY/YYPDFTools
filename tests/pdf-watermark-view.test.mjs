@@ -68,10 +68,8 @@ async function controller() {
         if (!elements.has(id)) elements.set(id, element(id));
         return elements.get(id);
     };
-    const geometry = { x: 0, y: 0, width: 600, height: 800 };
-    const sourcePage = { getCropBox: () => geometry, getMediaBox: () => geometry, getRotation: () => ({ angle: 0 }) };
-    const sourceDocument = { getPageCount: () => 2, getPage: () => sourcePage };
     const pdfjsDocument = {
+        numPages: 2,
         async getPage(number) {
             if (blockedRequest?.number === number) {
                 const request = blockedRequest;
@@ -97,7 +95,6 @@ async function controller() {
     globalThis.window = {
         document, devicePixelRatio: 1, innerWidth: 1400, innerHeight: 1000,
         getComputedStyle: () => ({ paddingLeft: '12px', paddingRight: '12px', paddingTop: '12px', paddingBottom: '12px' }),
-        PDFLib: { PDFDocument: { load: async () => sourceDocument } },
         pdfjsLib: { getDocument: () => ({ promise: Promise.resolve(pdfjsDocument), destroy: async () => {} }) },
         setTimeout, clearTimeout, requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout,
         addEventListener(name, handler) {
